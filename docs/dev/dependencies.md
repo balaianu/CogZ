@@ -41,6 +41,7 @@ CogZ's dependency policy and pinned versions. New dependencies must follow the r
 | Crate | Version | Purpose |
 |---|---|---|
 | `rmcp` | `=3.11.0` (transport-io) | MCP protocol implementation (exact pin — API stability) |
+| `rmcp-macros` | `=3.11.0` | Exact-pinned as a unit with rmcp — unused in code, constrains transitive resolution (see build decisions) |
 | `tokio` | `1` (rt, macros, io-util, sync) | Async runtime for MCP server |
 | `schemars` | `1` | JSON Schema generation for MCP tool parameters |
 
@@ -120,6 +121,7 @@ CogZ's dependency policy and pinned versions. New dependencies must follow the r
 - **`git2` with no default features** — disables SSH and HTTPS support. CogZ only needs local repo discovery, working-tree diff, and commit-history diff for co-change mining, not remote operations. Using libgit2 for co-change also removes the `git` binary dependency and user-config hazards (`textconv`, external diff drivers) that would corrupt parsed `git log -p` output.
 - **`ort` with `load-dynamic` + `ndarray`** — loads ONNX Runtime as a shared library at runtime rather than linking it at build time. Keeps the binary small and allows runtime upgrades.
 - **`rmcp` exact pin** — MCP SDK releases have introduced breaking API changes between minors; an exact pin prevents surprise upgrades.
+- **`rmcp-macros` exact pin** — rmcp requires its macros with a floating caret (`^3.11.0`), but the macro generates code against library internals, so the pair is semver-locked in effect even though upstream does not declare it. A fresh resolution can pair rmcp 3.11.0 with macros 3.12+, which emits calls to functions the older library lacks (`reject_cursor` — CI red 2026-12-08). The pin exists only to constrain transitive resolution; no code imports it. When bumping rmcp, bump rmcp-macros to the same version in the same commit.
 
 ## Adding a dependency
 
