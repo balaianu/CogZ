@@ -8,6 +8,10 @@
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/15167/badge)](https://www.bestpractices.dev/projects/15167)
 [![Buy Me A Coffee](https://img.shields.io/badge/☕-Buy%20Me%20A%20Coffee-yellow)](https://buymeacoffee.com/balaianu)
 
+---
+
+[![CogZ — listed on Serverdex](https://serverdex.io/brand/badge.svg)](https://serverdex.io/server/io-github-balaianu-cogz?utm_source=badge)
+
 Local-first, code-aware engineering cognition for AI coding agents.
 
 CogZ gives a coding agent persistent memory, contextual retrieval, and continuous cognition about a software repository — all running locally on your machine, no cloud services required.
@@ -290,3 +294,7 @@ MIT — see [LICENSE](LICENSE).
 If you find this tool useful, consider buying me a coffee:
 
 [![Buy Me A Coffee](https://img.shields.io/badge/☕-Buy%20Me%20A%20Coffee-yellow)](https://buymeacoffee.com/balaianu)
+
+---
+
+[![CogZ — listed on Serverdex](https://serverdex.io/brand/badge.svg)](https://serverdex.io/server/io-github-balaianu-cogz?utm_source=badge)
