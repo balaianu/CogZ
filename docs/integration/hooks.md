@@ -43,7 +43,7 @@ Measured on reference hardware (x86-64 Linux, models already installed, v0.5.8 r
 
 `session_start` stays fast in full mode because the cold-start pack does not query the index — models load lazily and are never used. `prompt_submit` runs a real query, so full mode pays ORT init plus model load in every call. First-ever runs (model download, cold page cache) can take tens of seconds; steady-state numbers above are what hooks see in practice.
 
-For hooks, speed matters more than ranking quality — generated hook configs include `--fts-only` by default. The MCP server (persistent process) is the preferred path when vector search is needed — it keeps models loaded across calls.
+Generated hook configs run `session_start` and `prompt_submit` in full (hybrid) mode wherever the agent can inject their pack — hybrid is the validated delivery path. Every other event (tool use, file save, session end, stop, compaction) and prompt hooks whose output the agent drops (Cursor, Copilot) pass `--fts-only`, since they deliver no ranked pack. Add `--fts-only` to the prompt hook yourself to trade ranking quality for the latency and memory above. The MCP server (persistent process) keeps models loaded across calls.
 
 ## The `--record-only` flag
 
