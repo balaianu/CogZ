@@ -9,7 +9,7 @@ When an agent fires a lifecycle event (session start, prompt submit, tool use, f
 1. Records the event in the database (audit trail).
 2. For `session_start` and `prompt_submit`: assembles a context pack and prints it to stdout for the agent to consume as injected context. Also spawns a background reindex process to catch changes from non-hook events (branch switches, pulls, merges, human edits in another terminal).
 3. For `file_save`: triggers a single-file code reindex (fast — no git diff) and runs post-index maintenance (flags orphaned knowledge, backfills `verified_against` provenance, recomputes `entity_drift`, heals exact-revert staleness) if the saved file is a source file. Syncs `.cogz/` entity files if the saved file is under `.cogz/`; on that path post-index maintenance is debounced to at most once per 60s since it is a global sweep (the work converges idempotently — skipped runs only delay it). Also pushes edit-scoped context: active rules that reference entities on the saved path (via `references`/`auto_references` edges) are returned as a compact pack — silent when nothing governs the file.
-4. For `session_end`: closes any open usage deliveries (pending entities become misses) and runs consolidation (promotion + merge).
+4. For `session_end`: closes any open usage deliveries (pending entities become misses) and runs consolidation: promotion, plus merge when the NLI model is loaded (generated hooks pass `--fts-only`, so merges are left to `cogz consolidate`).
 
 ## The `--hook-json` flag
 
@@ -58,7 +58,7 @@ Generated hook configs run `session_start` and `prompt_submit` in full (hybrid) 
 | `pre_tool_use` | Before a tool call | Records event only | None (audit trail) |
 | `post_tool_use` | After a tool call | Records event; marks usage hits on delivered entities (tool touched an entity's file, or output mentioned its id/title); mines write-back candidates | Nudge text via `additionalContext` when a fresh candidate exists, else none |
 | `file_save` | A file is saved | Records event, marks usage hits on delivered entities in the saved file, triggers single-file code reindex if source file, runs post-index maintenance (stale flag + provenance backfill + drift recompute + heal; debounced to once per 60s on `.cogz/` saves), syncs `.cogz/` file if under `.cogz/`, pushes rules governing the saved file when they exist, mines write-back candidates | Reindex summary + scoped rules + notices (when present) |
-| `session_end` | Agent session ends | Records event, closes open usage deliveries, runs consolidation (promotion + merge), counts mined observation candidates | Consolidation summary + `suggestion_count` + notices (when present) |
+| `session_end` | Agent session ends | Records event, closes open usage deliveries, runs consolidation (promotion; merge only with NLI), counts mined observation candidates | Consolidation summary + `suggestion_count` + notices (when present) |
 | `stop` | Agent stops | Records event only | None |
 
 ## What hooks store
@@ -161,7 +161,7 @@ Hook runtimes often spawn commands with a minimal environment where the install 
 }
 ```
 
-**Timeouts:** `session_start` and `prompt_submit` need 15s — context assembly is hybrid when models are installed (model load + query embedding adds a few seconds; background reindex is detached and doesn't block). Record-only events keep `--fts-only` because they never assemble a pack. `post_tool_use` needs 10s (usage resolution + write-back mining). `file_save` needs 20s (single-file reindex). `session_end` needs 30s (consolidation). `stop` needs 5s (event recording only). After an upgrade that changes the database schema, the first hook to fire hands the migration to a background `reindex-bg` and returns no output; hooks resume normally once the migration finishes, usually within seconds.
+**Timeouts:** `session_start` and `prompt_submit` need 15s — context assembly is hybrid when models are installed (model load + query embedding adds a few seconds; background reindex is detached and doesn't block). Record-only events keep `--fts-only` because they never assemble a pack. `post_tool_use` needs 10s (usage resolution + write-back mining). `file_save` needs 20s (single-file reindex). `session_end` needs 30s (promotion; merges need the NLI model, which `--fts-only` skips, so they run only via `cogz consolidate`). `stop` needs 5s (event recording only). After an upgrade that changes the database schema, the first hook to fire hands the migration to a background `reindex-bg` and returns no output; hooks resume normally once the migration finishes, usually within seconds.
 
 **`--fts-only`:** forces lexical-only mode even when models are installed — useful for pack-producing events on constrained machines, at the cost of semantic retrieval in packs.
 

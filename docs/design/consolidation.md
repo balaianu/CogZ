@@ -9,9 +9,9 @@ CogZ continuously consolidates its memory: deduplicates entries, detects contrad
 | Dedup | On insert | Every `create_entity` call |
 | Contradiction | On insert | Every observation/rule insert (when NLI model available and `contradiction_check = true`) |
 | Promotion | Background | `cogz consolidate` CLI, `consolidate` MCP tool, or `session_end` hook |
-| Merge | Background | `cogz consolidate` CLI, `consolidate` MCP tool, or `session_end` hook |
+| Merge | Background | `cogz consolidate` CLI or `consolidate` MCP tool (needs the NLI model) |
 
-Dedup and contradiction detection are synchronous — they run on every insert and return warnings to the caller. Promotion and merge are deferred — they run on demand or at session end.
+Dedup and contradiction detection are synchronous — they run on every insert and return warnings to the caller. Promotion and merge are deferred — they run on demand, and promotion also runs at session end. Merges require NLI confirmation, and generated `session_end` hooks run with `--fts-only` to stay inside their time budget, so a hook-driven session end promotes but never merges; it logs the skipped candidates. Run `cogz consolidate` (with models installed) to apply merges.
 
 ## Dedup
 

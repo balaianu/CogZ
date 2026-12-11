@@ -221,7 +221,7 @@ cogz capture-event <event_type> [--repo <path>] [--prompt <text>] [--prompt-file
 - `pre_tool_use` — records event only (audit trail)
 - `post_tool_use` — records event, resolves usage hits on delivered entities; may emit a write-back nudge in hook output when a fresh mined candidate exists
 - `file_save` — records event, triggers single-file code reindex and stale-knowledge flagging if the file is a source file; syncs `.cogz/` file if under `.cogz/`; may emit nudges/drift notices in hook output
-- `session_end` — records event, runs consolidation (promotion + merge), counts mined candidates; may emit notices in hook output
+- `session_end` — records event, runs consolidation (promotion; merge only when the NLI model is loaded, which generated `--fts-only` hooks skip), counts mined candidates; may emit notices in hook output
 - `stop` — records event, no side effects
 
 See [Hooks](integration/hooks.md) for hook configuration examples.
