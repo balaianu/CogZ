@@ -20,4 +20,3 @@
 402 src/storage/mining_tests.rs
 702 src/storage/schema.rs
 666 src/storage/usage.rs
-411 src/update.rs
