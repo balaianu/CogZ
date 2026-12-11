@@ -268,3 +268,17 @@ fn rerun_requotes_entries_written_with_legacy_quoting() {
         ["'/opt/Jane Doe/cogz' capture-event session_start --hook-json"]
     );
 }
+
+#[test]
+fn user_scope_warns_when_wiring_a_cargo_build_output() {
+    for (bin, warns) in [
+        ("/src/cogz/target/debug/cogz", true),
+        ("C:\\src\\cogz\\target\\release\\cogz.exe", true),
+        ("/opt/target/bin/cogz", false),
+        ("/usr/local/bin/cogz", false),
+    ] {
+        let (repo, home) = dirs();
+        let report = run(repo.path(), "devin", Scope::User, home.path(), bin).unwrap();
+        assert_eq!(report.contains("cargo build output"), warns, "{bin}");
+    }
+}

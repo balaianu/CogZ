@@ -16,6 +16,7 @@ use anyhow::{Result, bail};
 use serde_json::{Map, Value};
 
 mod apply;
+mod bin_checks;
 mod harnesses;
 mod hook_payloads;
 
@@ -358,27 +359,24 @@ pub fn run(repo: &Path, arg: &str, scope: Scope, home: &Path, bin: &str) -> Resu
             }
         }
     }
-    if matches!(scope, Scope::Project) && !on_path(PORTABLE_BIN) {
+    if matches!(scope, Scope::Project) && !bin_checks::on_path(PORTABLE_BIN) {
         report.push_str(
             "note: project files run `cogz` from PATH so they can be committed, but `cogz` is \
              not on this shell's PATH. Add its directory to PATH, or wire this machine with \
              `cogz configure <harness> --global`, which writes the absolute binary path.\n",
         );
     }
+    if matches!(scope, Scope::User) && bin_checks::is_build_output(bin) {
+        report.push_str(&format!(
+            "warning: {bin} is a cargo build output; agents will break when it is rebuilt or \
+             cleaned. Install cogz and re-run configure from the installed binary.\n"
+        ));
+    }
     Ok(report)
 }
 
 /// argv[0] written into project-scope files.
 const PORTABLE_BIN: &str = "cogz";
-
-/// Whether `name` resolves to an executable on the current PATH.
-fn on_path(name: &str) -> bool {
-    let Some(path) = std::env::var_os("PATH") else {
-        return false;
-    };
-    std::env::split_paths(&path)
-        .any(|dir| dir.join(name).is_file() || dir.join(format!("{name}.exe")).is_file())
-}
 
 #[cfg(test)]
 mod tests;
