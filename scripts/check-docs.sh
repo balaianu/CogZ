@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Docs drift guard: fails when dependency versions in
-# docs/dev/dependencies.md disagree with Cargo.toml, or when the
-# documented MCP tool count disagrees with the #[tool] annotations.
+# docs/dev/dependencies.md disagree with Cargo.toml, when a documented
+# MCP tool count disagrees with the #[tool] annotations, or when the
+# documented schema version or minimum Rust version is stale.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -35,8 +36,8 @@ done < <(awk '
 
 # ── MCP tool count ──────────────────────────────────────────────
 tools=$(grep -rEc '^[[:space:]]*#\[tool\(' src/mcp/tools*.rs | awk -F: '{s+=$2} END {print s}')
-for doc in docs/design/degradation.md AGENTS.md; do
-    for claim in $(grep -oE 'All [0-9]+ tools|[0-9]+ MCP tool' "$doc" | grep -oE '[0-9]+'); do
+for doc in docs/design/degradation.md AGENTS.md README.md docs/design/architecture.md docs/integration/mcp-tools.md; do
+    for claim in $(grep -oE 'All [0-9]+ tools|[0-9]+ MCP tool|exposes [0-9]+ tools|\([0-9]+ tools\)' "$doc" | grep -oE '[0-9]+'); do
         if [ "$claim" != "$tools" ]; then
             say "DRIFT: $doc claims $claim tools — found $tools #[tool] annotations in src/mcp/"
             fail=1
@@ -44,7 +45,30 @@ for doc in docs/design/degradation.md AGENTS.md; do
     done
 done
 
+# ── Schema version ──────────────────────────────────────────────
+schema=$(grep -oE 'pub const SCHEMA_VERSION: u32 = [0-9]+' src/storage/schema.rs | grep -oE '[0-9]+$')
+doc_schema=$(grep -oE '\*\*Current schema version:\*\* [0-9]+' docs/dev/schema.md | grep -oE '[0-9]+$' || true)
+if [ "$doc_schema" != "$schema" ]; then
+    say "DRIFT: docs/dev/schema.md states schema version ${doc_schema:-none} — SCHEMA_VERSION is $schema"
+    fail=1
+fi
+if ! grep -qE "^### v$schema " docs/dev/schema.md; then
+    say "DRIFT: docs/dev/schema.md has no section for migration v$schema"
+    fail=1
+fi
+
+# ── Minimum Rust version ────────────────────────────────────────
+msrv=$(grep -oE '^rust-version *= *"[0-9.]+"' Cargo.toml | grep -oE '[0-9]+\.[0-9]+')
+for doc in README.md CONTRIBUTING.md docs/dev/building.md; do
+    for claim in $(grep -oE 'rust-[0-9]+\.[0-9]+%2B|Rust [0-9]+\.[0-9]+\+' "$doc" | grep -oE '[0-9]+\.[0-9]+'); do
+        if [ "$claim" != "$msrv" ]; then
+            say "DRIFT: $doc states Rust $claim+ — Cargo.toml rust-version is $msrv"
+            fail=1
+        fi
+    done
+done
+
 if [ "$fail" -eq 0 ]; then
-    say "docs drift check passed ($tools MCP tools, dep versions in sync)"
+    say "docs drift check passed ($tools MCP tools, schema v$schema, Rust $msrv+, dep versions in sync)"
 fi
 exit "$fail"

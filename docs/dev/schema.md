@@ -2,7 +2,7 @@
 
 CogZ uses SQLite with WAL mode. The schema is versioned via `PRAGMA user_version`. Migrations are forward-only and idempotent.
 
-**Current schema version:** 7
+**Current schema version:** 10
 
 ## Tables
 
@@ -102,6 +102,8 @@ Key-value metadata store.
 | `key` | TEXT PRIMARY KEY | e.g. `last_indexed_commit` |
 | `value` | TEXT NOT NULL | e.g. git SHA |
 
+`split_identifiers` (`"1"`/`"0"`) records whether `search_terms` were derived with identifier splitting; `cogz index` and `reindex-bg` rewrite every row's `search_terms` when the configured value differs.
+
 ### `entity_access`
 
 Access tracking (derived, not in canonical files).
@@ -164,6 +166,19 @@ Map from `entity_id` to the vec0 `rowid` of its embedding row, per embedding spa
 | `vec_rowid` | INTEGER NOT NULL | `rowid` of the row in the corresponding vec0 table |
 
 Primary key `(entity_id, space)`. **Index:** `idx_vec_rowid_rowid` on `(space, vec_rowid)` — supports the rowid-subquery deletes.
+
+### `cochange`
+
+Commit-message terms paired with the entities each commit touched. Derived from git history by `cogz index`/`cogz reindex`; never written to canonical files.
+
+| Column | Type | Notes |
+|---|---|---|
+| `term` | TEXT NOT NULL | Normalized commit-message term |
+| `entity_id` | TEXT NOT NULL | Entity whose line range the commit's diff touched |
+| `commit_id` | TEXT NOT NULL | Commit hash |
+| `commit_ts` | INTEGER NOT NULL | Commit time (Unix seconds) for temporal filtering |
+
+Primary key `(term, entity_id, commit_id)`. **Indexes:** `idx_cochange_term` on `term`, `idx_cochange_entity_ts` on `(entity_id, commit_ts)`.
 
 ## Migrations
 
