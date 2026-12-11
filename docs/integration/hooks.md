@@ -102,7 +102,7 @@ cogz capture-event session_start --repo ~/my-project
 
 This is the canonical hook config. Copy it into your agent's hook configuration file — see [Agent Setup](agent-setup.md) for the file path and any agent-specific differences (event names, matchers, supported events).
 
-In every `command` below, `cogz` stands for the absolute path to the installed binary (e.g. `/home/you/.local/bin/cogz`) — `cogz configure` fills this in automatically, and re-running it repairs older configs that still say `cogz`. If you copy this file by hand, do the same: hook runtimes often spawn commands with a minimal environment where the install directory is not on `PATH`, and a bare `cogz` then fails with exit 127 (command not found).
+Hook runtimes often spawn commands with a minimal environment where the install directory is not on `PATH`, and a bare `cogz` then fails with exit 127 (command not found). `cogz configure --global` writes the absolute path to the installed binary (e.g. `/home/you/.local/bin/cogz`) into user-level config and repairs older entries that say `cogz`. Project files written by `cogz configure` keep the portable `cogz` because they are committed; on a machine whose agent lacks the install directory on `PATH`, wire it with `--global` instead. If you copy this file into user-level config by hand, substitute the absolute path.
 
 ```json
 {

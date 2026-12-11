@@ -292,8 +292,10 @@ pub(super) fn shell_argv0(bin: &str) -> String {
 
 /// Configure the named harnesses (or `auto`) for `repo` at `scope`.
 /// `home` is the user's home directory — a parameter so tests can
-/// supply a fake HOME. `bin` is argv[0] written into generated hook and
-/// MCP commands — callers pass `self_bin()`.
+/// supply a fake HOME. `bin` is the running binary (`self_bin()`):
+/// user-scope files invoke it directly; project-scope files are shared
+/// through the repository, so they invoke `cogz` from PATH and earlier
+/// entries naming `bin` are rewritten to the portable form.
 ///
 /// Returns the report text for the caller to print.
 pub fn run(repo: &Path, arg: &str, scope: Scope, home: &Path, bin: &str) -> Result<String> {
@@ -302,11 +304,15 @@ pub fn run(repo: &Path, arg: &str, scope: Scope, home: &Path, bin: &str) -> Resu
     for h in targets {
         report.push_str(&format!("{}:\n", h.id));
         let patches = match scope {
-            Scope::Project => (h.project_patches)(repo, bin),
+            Scope::Project => (h.project_patches)(repo, PORTABLE_BIN),
             Scope::User => (h.user_patches)(home, bin),
         };
+        let upgrade = match scope {
+            Scope::Project => apply::Upgrade::ToPortable { local_bin: bin },
+            Scope::User => apply::Upgrade::ToAbsolute { bin },
+        };
         for patch in &patches {
-            match apply(patch, bin)? {
+            match apply(patch, &upgrade)? {
                 Outcome::Written { path, backed_up } => {
                     let note = if backed_up {
                         " (backup: .cogz.bak)"
@@ -321,10 +327,31 @@ pub fn run(repo: &Path, arg: &str, scope: Scope, home: &Path, bin: &str) -> Resu
             }
         }
     }
+    if matches!(scope, Scope::Project) && !on_path(PORTABLE_BIN) {
+        report.push_str(
+            "note: project files run `cogz` from PATH so they can be committed, but `cogz` is \
+             not on this shell's PATH. Add its directory to PATH, or wire this machine with \
+             `cogz configure <harness> --global`, which writes the absolute binary path.\n",
+        );
+    }
     Ok(report)
+}
+
+/// argv[0] written into project-scope files.
+const PORTABLE_BIN: &str = "cogz";
+
+/// Whether `name` resolves to an executable on the current PATH.
+fn on_path(name: &str) -> bool {
+    let Some(path) = std::env::var_os("PATH") else {
+        return false;
+    };
+    std::env::split_paths(&path)
+        .any(|dir| dir.join(name).is_file() || dir.join(format!("{name}.exe")).is_file())
 }
 
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_merge;
+#[cfg(test)]
+mod tests_paths;

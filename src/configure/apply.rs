@@ -12,7 +12,7 @@ use super::{Outcome, Patch, merge_json, merge_toml_doc, shell_argv0};
 
 /// Read, merge, and write one file. Returns the outcome; parse errors
 /// on an existing file abort rather than clobber.
-pub(super) fn apply(patch: &Patch, bin: &str) -> Result<Outcome> {
+pub(super) fn apply(patch: &Patch, upgrade: &Upgrade<'_>) -> Result<Outcome> {
     let (path, merged_text, changed) = match patch {
         Patch::Json(path, patch_value) => {
             let existing = read_if_exists(path)?;
@@ -26,7 +26,7 @@ pub(super) fn apply(patch: &Patch, bin: &str) -> Result<Outcome> {
                 None => Value::Object(Map::new()),
             };
             merge_json(&mut base, patch_value.clone());
-            upgrade_json(&mut base, bin);
+            upgrade_json(&mut base, upgrade);
             let new_text = format!("{}\n", serde_json::to_string_pretty(&base).unwrap());
             let changed = existing.as_deref() != Some(new_text.as_str());
             (path, new_text, changed)
@@ -48,7 +48,7 @@ pub(super) fn apply(patch: &Patch, bin: &str) -> Result<Outcome> {
                 .parse()
                 .context("generated TOML patch is invalid")?;
             merge_toml_doc(base.as_table_mut(), patch_doc.as_table());
-            upgrade_toml(base.as_table_mut(), bin);
+            upgrade_toml(base.as_table_mut(), upgrade);
             let new_text = base.to_string();
             let changed = existing.as_deref() != Some(new_text.as_str());
             (path, new_text, changed)
@@ -118,56 +118,74 @@ fn read_if_exists(path: &Path) -> Result<Option<String>> {
     }
 }
 
-// ─── Bare-argv0 upgrade ───────────────────────────────────────────
+// ─── argv0 upgrade ────────────────────────────────────────────────
 
-/// Rewrite a `command` value whose argv[0] is the literal `cogz` to
-/// invoke `bin` instead. A bare `cogz` resolves via PATH, which hook
-/// runtimes often lack — dedup counts such entries as wired, so
-/// repair must happen here post-merge rather than by appending. Only
-/// the argv[0] token changes: flags, wrappers, and non-cogz commands
-/// are left exactly as the user wrote them.
-fn rewrite_argv0(s: &str, bin: &str) -> Option<String> {
-    if s == "cogz" {
-        return Some(bin.to_string());
-    }
-    let rest = s.strip_prefix("cogz ")?;
-    Some(format!("{} {rest}", shell_argv0(bin)))
+/// How existing cogz commands are rewritten after the merge. Dedup
+/// counts any argv[0] variant as wired, so repair happens here rather
+/// than by appending a second entry.
+pub(super) enum Upgrade<'a> {
+    /// User-scope files: a bare `cogz` resolves via PATH, which hook
+    /// runtimes often lack, so it becomes the absolute `bin`.
+    ToAbsolute { bin: &'a str },
+    /// Project-scope files are committed: an argv[0] naming this
+    /// machine's binary becomes the portable `cogz`.
+    ToPortable { local_bin: &'a str },
 }
 
-fn upgrade_json(v: &mut Value, bin: &str) {
+/// Rewrite a `command` value's argv[0] per `upgrade`. Only the argv[0]
+/// token changes: flags, wrappers, and non-cogz commands are left
+/// exactly as the user wrote them.
+fn rewrite_argv0(s: &str, upgrade: &Upgrade<'_>) -> Option<String> {
+    let (from, to) = match upgrade {
+        Upgrade::ToAbsolute { bin } => ("cogz", *bin),
+        Upgrade::ToPortable { local_bin } => (*local_bin, "cogz"),
+    };
+    if from == to {
+        return None;
+    }
+    // MCP `command` fields hold the raw path; hook command strings
+    // hold the shell-quoted argv[0] followed by arguments.
+    if s == from {
+        return Some(to.to_string());
+    }
+    let rest = s.strip_prefix(&format!("{} ", shell_argv0(from)))?;
+    Some(format!("{} {rest}", shell_argv0(to)))
+}
+
+fn upgrade_json(v: &mut Value, upgrade: &Upgrade<'_>) {
     match v {
         Value::Object(map) => {
             for (k, item) in map.iter_mut() {
                 if k == "command" {
                     if let Some(s) = item.as_str()
-                        && let Some(new) = rewrite_argv0(s, bin)
+                        && let Some(new) = rewrite_argv0(s, upgrade)
                     {
                         *item = Value::String(new);
                     }
                 } else {
-                    upgrade_json(item, bin);
+                    upgrade_json(item, upgrade);
                 }
             }
         }
-        Value::Array(items) => items.iter_mut().for_each(|i| upgrade_json(i, bin)),
+        Value::Array(items) => items.iter_mut().for_each(|i| upgrade_json(i, upgrade)),
         _ => {}
     }
 }
 
-fn upgrade_toml(table: &mut toml_edit::Table, bin: &str) {
+fn upgrade_toml(table: &mut toml_edit::Table, upgrade: &Upgrade<'_>) {
     for (key, item) in table.iter_mut() {
         if key == "command" {
             if let Some(s) = item.as_str()
-                && let Some(new) = rewrite_argv0(s, bin)
+                && let Some(new) = rewrite_argv0(s, upgrade)
             {
                 *item = toml_edit::value(new);
             }
         } else {
             match item {
-                toml_edit::Item::Table(t) => upgrade_toml(t, bin),
+                toml_edit::Item::Table(t) => upgrade_toml(t, upgrade),
                 toml_edit::Item::ArrayOfTables(arrays) => {
                     for t in arrays.iter_mut() {
-                        upgrade_toml(t, bin);
+                        upgrade_toml(t, upgrade);
                     }
                 }
                 _ => {}
