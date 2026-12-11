@@ -181,3 +181,35 @@ fn hook_event_name_echoes_consumer_name() {
         "UserPromptSubmit"
     );
 }
+
+#[test]
+fn hook_output_attributes_committed_rule_files() {
+    // Rule sections carry .cogz-relative paths (`rules/x.md`) while git
+    // tracks `.cogz/rules/x.md`; provenance must bridge the two.
+    let dir = tempfile::tempdir().unwrap();
+    let repo = git2::Repository::init(dir.path()).unwrap();
+    std::fs::create_dir_all(dir.path().join(".cogz/rules")).unwrap();
+    std::fs::write(dir.path().join(".cogz/rules/no-unwrap.md"), "rule").unwrap();
+    let mut index = repo.index().unwrap();
+    index
+        .add_path(Path::new(".cogz/rules/no-unwrap.md"))
+        .unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let sig = git2::Signature::now("Rule Author", "r@example.com").unwrap();
+    repo.commit(Some("HEAD"), &sig, &sig, "add rule", &tree, &[])
+        .unwrap();
+
+    let mut pack = pack_with_drift(&[0]);
+    pack.sections[0].source = "rule".to_string();
+    pack.sections[0].file_path = Some("rules/no-unwrap.md".to_string());
+    let out = hook_json(
+        &LifecycleEvent::PromptSubmit,
+        Some(&pack),
+        None,
+        None,
+        HookFormat::Claude,
+        Some(dir.path()),
+        None,
+    );
+    assert!(out.contains("last change: Rule Author in"), "{out}");
+}

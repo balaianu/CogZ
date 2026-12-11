@@ -150,7 +150,7 @@ fn pack_provenance(
         .filter(|s| s.source == "rule")
         .filter_map(|s| s.file_path.clone())
         .collect();
-    provenance::collect(root, &paths)
+    provenance::collect(&root.join(".cogz"), &paths)
 }
 
 /// Format a context pack as markdown text for agent injection.

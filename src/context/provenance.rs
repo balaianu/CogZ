@@ -1,19 +1,18 @@
 //! Git provenance for injected rules — last commit and author per
-//! file, collected in one bounded `git log --name-only` pass.
+//! file, collected in one bounded history walk.
 //!
 //! Rules are behavioral constraints injected into agent context;
 //! knowing who last changed one (and in which commit) lets the
-//! reader weigh it like code. Missing git or history yields an
-//! empty map — provenance is enrichment, never a delivery gate.
+//! reader weigh it like code. Missing git history yields an empty
+//! map — provenance is enrichment, never a delivery gate.
 
-use std::collections::{HashMap, HashSet};
-use std::path::Path;
-use std::process::Command;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 /// How far back one provenance pass may walk. Enough to find the
 /// last touch of every rule file in any realistic repo; beyond that
 /// the rule is effectively unreviewed history anyway.
-const MAX_COMMITS: &str = "1000";
+const MAX_COMMITS: usize = 1000;
 
 /// Last-commit metadata for one tracked file.
 #[derive(Debug, Clone)]
@@ -22,64 +21,81 @@ pub struct Provenance {
     pub commit: String,
     /// Author name.
     pub author: String,
-    /// Commit date, `YYYY-MM-DD`.
+    /// Author date, `YYYY-MM-DD` in the author's timezone.
     pub date: String,
 }
 
-/// Map each repo-relative path to the commit that last touched it.
-/// `git log` runs newest-first, so the first occurrence of a path in
-/// the output is its most recent change.
-pub fn collect(repo_root: &Path, paths: &[String]) -> HashMap<String, Provenance> {
+/// Map each path (relative to `base_dir`) to the non-merge commit that
+/// last changed it. `base_dir` may sit anywhere inside the repository;
+/// paths are resolved against it, not against the repository root.
+pub fn collect(base_dir: &Path, paths: &[String]) -> HashMap<String, Provenance> {
     if paths.is_empty() {
         return HashMap::new();
     }
-    let mut args: Vec<String> = vec![
-        "-C".into(),
-        repo_root.to_string_lossy().into_owned(),
-        "log".into(),
-        "--no-merges".into(),
-        "--format=%H%x1f%an%x1f%ad".into(),
-        "--date=short".into(),
-        "--name-only".into(),
-        "-n".into(),
-        MAX_COMMITS.into(),
-        "--".into(),
-    ];
-    args.extend(paths.iter().cloned());
-    let Ok(out) = Command::new("git").args(&args).output() else {
+    let Ok(repo) = git2::Repository::discover(base_dir) else {
         return HashMap::new();
     };
-    if !out.status.success() {
+    let Some(workdir) = repo.workdir().and_then(|w| w.canonicalize().ok()) else {
         return HashMap::new();
-    }
+    };
+    let base = base_dir
+        .canonicalize()
+        .unwrap_or_else(|_| base_dir.to_path_buf());
+    // (key as given, path relative to the repository root)
+    let mut pending: Vec<(&String, PathBuf)> = paths
+        .iter()
+        .filter_map(|p| {
+            let rel = base.join(p).strip_prefix(&workdir).ok()?.to_path_buf();
+            Some((p, rel))
+        })
+        .collect();
+    walk(&repo, &mut pending).unwrap_or_default()
+}
 
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let wanted: HashSet<&str> = paths.iter().map(String::as_str).collect();
+fn walk(
+    repo: &git2::Repository,
+    pending: &mut Vec<(&String, PathBuf)>,
+) -> Result<HashMap<String, Provenance>, git2::Error> {
+    let mut revwalk = repo.revwalk()?;
+    revwalk.set_sorting(git2::Sort::TIME)?;
+    revwalk.push_head()?;
     let mut map = HashMap::new();
-    let mut current: Option<Provenance> = None;
-
-    for line in stdout.lines() {
-        if line.is_empty() {
+    for oid in revwalk.take(MAX_COMMITS) {
+        if pending.is_empty() {
+            break;
+        }
+        let commit = repo.find_commit(oid?)?;
+        if commit.parent_count() > 1 {
             continue;
         }
-        if let Some((hash, rest)) = line.split_once('\x1f') {
-            let (author, date) = rest.split_once('\x1f').unwrap_or((rest, ""));
-            current = Some(Provenance {
-                commit: hash.chars().take(12).collect(),
-                author: author.to_string(),
-                date: date.to_string(),
-            });
-        } else if let Some(prov) = &current
-            && wanted.contains(line)
-            && !map.contains_key(line)
-        {
-            map.insert(line.to_string(), prov.clone());
-            if map.len() == wanted.len() {
-                break;
+        let tree = commit.tree()?;
+        let parent_tree = commit.parents().next().map(|p| p.tree()).transpose()?;
+        let blob = |t: &git2::Tree, p: &Path| t.get_path(p).ok().map(|e| e.id());
+        pending.retain(|(key, rel)| {
+            let now = blob(&tree, rel);
+            let before = parent_tree.as_ref().and_then(|t| blob(t, rel));
+            if now.is_none() || now == before {
+                return true;
             }
-        }
+            map.insert((*key).clone(), provenance_of(&commit));
+            false
+        });
     }
-    map
+    Ok(map)
+}
+
+fn provenance_of(commit: &git2::Commit) -> Provenance {
+    let author = commit.author();
+    let when = author.when();
+    let date = chrono::DateTime::from_timestamp(when.seconds(), 0)
+        .zip(chrono::FixedOffset::east_opt(when.offset_minutes() * 60))
+        .map(|(utc, tz)| utc.with_timezone(&tz).format("%Y-%m-%d").to_string())
+        .unwrap_or_default();
+    Provenance {
+        commit: commit.id().to_string().chars().take(12).collect(),
+        author: author.name().unwrap_or("").to_string(),
+        date,
+    }
 }
 
 #[cfg(test)]
