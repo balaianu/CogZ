@@ -23,6 +23,10 @@ pub struct Provenance {
     pub author: String,
     /// Author date, `YYYY-MM-DD` in the author's timezone.
     pub date: String,
+    /// The working-tree file differs from HEAD (edited, staged or
+    /// untracked), so no commit vouches for its current text. The
+    /// other fields are empty.
+    pub uncommitted: bool,
 }
 
 /// Map each path (relative to `base_dir`) to the non-merge commit that
@@ -49,7 +53,29 @@ pub fn collect(base_dir: &Path, paths: &[String]) -> HashMap<String, Provenance>
             Some((p, rel))
         })
         .collect();
-    walk(&repo, &mut pending).unwrap_or_default()
+    // An edited rule must not borrow the reviewed author of an older
+    // version; its current text is unreviewed until committed.
+    let mut map = HashMap::new();
+    pending.retain(|(key, rel)| match repo.status_file(rel) {
+        Ok(st) if !st.is_empty() && !st.contains(git2::Status::IGNORED) => {
+            map.insert((*key).clone(), Provenance::uncommitted());
+            false
+        }
+        _ => true,
+    });
+    map.extend(walk(&repo, &mut pending).unwrap_or_default());
+    map
+}
+
+impl Provenance {
+    fn uncommitted() -> Self {
+        Self {
+            commit: String::new(),
+            author: String::new(),
+            date: String::new(),
+            uncommitted: true,
+        }
+    }
 }
 
 fn walk(
@@ -95,6 +121,7 @@ fn provenance_of(commit: &git2::Commit) -> Provenance {
         commit: commit.id().to_string().chars().take(12).collect(),
         author: author.name().unwrap_or("").to_string(),
         date,
+        uncommitted: false,
     }
 }
 
@@ -113,6 +140,7 @@ mod tests {
         for (file, content) in [("a.md", "one"), ("b.md", "two")] {
             std::fs::write(dir.path().join(file), content).unwrap();
             index.add_path(Path::new(file)).unwrap();
+            index.write().unwrap();
             let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
             let parents: Vec<git2::Commit> = repo
                 .head()
@@ -126,6 +154,7 @@ mod tests {
         }
         std::fs::write(dir.path().join("a.md"), "one again").unwrap();
         index.add_path(Path::new("a.md")).unwrap();
+        index.write().unwrap();
         let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
         let parent = repo.head().unwrap().peel_to_commit().unwrap();
         repo.commit(Some("HEAD"), &sig, &sig, "c2", &tree, &[&parent])
@@ -139,5 +168,14 @@ mod tests {
 
         let missing = collect(dir.path(), &["nope.md".to_string()]);
         assert!(missing.is_empty());
+
+        // Edited and untracked rules carry no reviewed author.
+        std::fs::write(dir.path().join("b.md"), "two, edited").unwrap();
+        std::fs::write(dir.path().join("c.md"), "new").unwrap();
+        let paths = ["a.md", "b.md", "c.md"].map(String::from);
+        let map = collect(dir.path(), &paths);
+        assert!(!map["a.md"].uncommitted);
+        assert!(map["b.md"].uncommitted && map["b.md"].author.is_empty());
+        assert!(map["c.md"].uncommitted);
     }
 }

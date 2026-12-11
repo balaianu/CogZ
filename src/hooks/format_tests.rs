@@ -123,10 +123,21 @@ fn rule_section_shows_provenance_when_available() {
             commit: "abc1234".to_string(),
             author: "Andrei".to_string(),
             date: "2026-10-14".to_string(),
+            uncommitted: false,
         },
     );
     let text = format_context_pack(&pack, &provenance);
     assert!(text.contains("last change: Andrei in abc1234 (2026-10-14)"));
+
+    provenance
+        .get_mut(".cogz/knowledge/section-0.md")
+        .unwrap()
+        .uncommitted = true;
+    let text = format_context_pack(&pack, &provenance);
+    assert!(
+        text.contains("last change: uncommitted (unreviewed)"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -194,6 +205,7 @@ fn hook_output_attributes_committed_rule_files() {
     index
         .add_path(Path::new(".cogz/rules/no-unwrap.md"))
         .unwrap();
+    index.write().unwrap();
     let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
     let sig = git2::Signature::now("Rule Author", "r@example.com").unwrap();
     repo.commit(Some("HEAD"), &sig, &sig, "add rule", &tree, &[])

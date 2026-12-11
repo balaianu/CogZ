@@ -182,11 +182,15 @@ fn format_context_pack(pack: &ContextPack, provenance: &HashMap<String, Provenan
 
         if let Some(path) = &section.file_path {
             out.push_str(&format!("  source: `{path}`\n\n"));
-            if let Some(p) = provenance.get(path) {
-                out.push_str(&format!(
+            match provenance.get(path) {
+                Some(p) if p.uncommitted => {
+                    out.push_str("  last change: uncommitted (unreviewed)\n\n");
+                }
+                Some(p) => out.push_str(&format!(
                     "  last change: {} in {} ({})\n\n",
                     p.author, p.commit, p.date
-                ));
+                )),
+                None => {}
             }
         }
 
