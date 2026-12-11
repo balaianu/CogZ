@@ -46,7 +46,6 @@ pub(crate) fn load_config(repo: &Path) -> anyhow::Result<(Config, std::path::Pat
     cogz::embed::set_ort_download_allowed(config.embedding.auto_download);
     cogz::embed::set_fts_only(config.embedding.force_fts_only);
     cogz::embed::set_code_embeddings(config.embedding.code_embeddings);
-    cogz::storage::search_terms::set_split_identifiers(config.index.split_identifiers);
     let db_path = cogz::config::resolve_db_path(repo, &config.storage.db_path)?;
     Ok((config, db_path))
 }
@@ -196,6 +195,13 @@ pub fn run_index(repo: &Path, no_download: bool) -> anyhow::Result<()> {
     cogz::embed::set_ort_download_allowed(config.embedding.auto_download && !no_download);
     let cogz_dir = repo.join(".cogz");
     let storage = cogz::storage::Storage::open(&db_path, config.embedding.dimension)?;
+    let rewritten = cogz::storage::search_terms::apply_split_identifiers(
+        &storage.conn(),
+        config.index.split_identifiers,
+    )?;
+    if rewritten > 0 {
+        println!("Rewrote identifier search terms for {rewritten} entities");
+    }
 
     if config.embedding.auto_download && !no_download {
         models::auto_download_models(&config);

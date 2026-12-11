@@ -136,7 +136,7 @@ pub fn insert_entity(conn: &Connection, entity: &Entity) -> Result<(), StorageEr
     let search_terms = entity
         .title
         .as_deref()
-        .filter(|_| crate::storage::search_terms::split_identifiers_enabled())
+        .filter(|_| crate::storage::search_terms::enabled_for(conn))
         .map(crate::storage::search_terms::derive_search_terms)
         .unwrap_or_default();
     conn.execute(
@@ -207,7 +207,7 @@ pub fn update_entity(conn: &Connection, entity: &Entity) -> Result<(), StorageEr
     let search_terms = entity
         .title
         .as_deref()
-        .filter(|_| crate::storage::search_terms::split_identifiers_enabled())
+        .filter(|_| crate::storage::search_terms::enabled_for(conn))
         .map(crate::storage::search_terms::derive_search_terms)
         .unwrap_or_default();
     let affected = conn.execute(
