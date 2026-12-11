@@ -54,6 +54,11 @@ pub fn run_doctor(
             "not downloaded (FTS-only mode)"
         }
     );
+    for (field, id) in config.unregistered_models() {
+        println!(
+            "  Custom model: {field} = {id} (not in the built-in registry; review its source)"
+        );
+    }
 
     if let Some(usage) = &report.usage {
         let pack_total = usage.pack_hits + usage.pack_misses;

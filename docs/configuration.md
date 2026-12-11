@@ -114,6 +114,8 @@ tier0_rules = 3
 
 If you change `dimension`, you must also change both `code_model` and `knowledge_model` to models with matching dimensions. Config validation cross-references the registry and rejects mismatches at startup.
 
+A model ID that is not in the built-in registry is still allowed, since custom models are supported, but `cogz index` prints a notice before downloading it and `cogz doctor` lists it. Because `config.toml` is usually committed, a team member can change which repository models are fetched from; review custom model repos before trusting them.
+
 ### `[search]`
 
 | Field | Type | Default | Description |

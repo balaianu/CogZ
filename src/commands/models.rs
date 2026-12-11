@@ -106,9 +106,16 @@ pub(crate) fn auto_download_models(config: &Config) {
         model_ids.push(config.embedding.nli_model.as_str());
     }
 
+    let unregistered = config.unregistered_models();
     for model_id in &model_ids {
         if cogz::embed::is_model_cached(model_id, &models_dir) {
             continue;
+        }
+        if let Some((field, _)) = unregistered.iter().find(|(_, id)| id == model_id) {
+            println!(
+                "note: {field} = \"{model_id}\" is not a built-in model; downloading it from \
+                 HuggingFace because config.toml names it. Review that repo before trusting it."
+            );
         }
         tracing::info!("auto-downloading model: {}", model_id);
         if let Err(e) = cogz::embed::download_model(model_id, &models_dir) {

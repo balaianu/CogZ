@@ -13,6 +13,22 @@ fn invalid(field: &'static str, expected: &'static str, got: impl std::fmt::Debu
 }
 
 impl Config {
+    /// Configured model IDs absent from the built-in registry, as
+    /// `(field, id)`. Such a model is fetched from whatever HuggingFace
+    /// repo the (possibly team-committed) config names, so callers
+    /// surface it rather than download it silently.
+    pub fn unregistered_models(&self) -> Vec<(&'static str, &str)> {
+        [
+            ("embedding.code_model", &self.embedding.code_model),
+            ("embedding.knowledge_model", &self.embedding.knowledge_model),
+            ("embedding.nli_model", &self.embedding.nli_model),
+        ]
+        .into_iter()
+        .filter(|(_, id)| !id.is_empty() && crate::embed::registry::lookup(id).is_none())
+        .map(|(field, id)| (field, id.as_str()))
+        .collect()
+    }
+
     /// Validate config values. Called after loading and after
     /// generating defaults.
     pub fn validate(&self) -> Result<(), ConfigError> {
@@ -210,4 +226,24 @@ fn is_valid_model_id(id: &str) -> bool {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
     valid_owner && valid_name
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_non_registry_models_are_reported() {
+        let mut config = Config::default_for("test");
+        assert!(
+            config.unregistered_models().is_empty(),
+            "defaults are registered"
+        );
+        config.embedding.knowledge_model = "someone/custom-embedder".to_string();
+        config.embedding.nli_model = String::new();
+        assert_eq!(
+            config.unregistered_models(),
+            [("embedding.knowledge_model", "someone/custom-embedder")]
+        );
+    }
 }
