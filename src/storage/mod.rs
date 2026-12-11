@@ -132,6 +132,15 @@ pub struct Storage {
     lock_file: Option<std::fs::File>,
 }
 
+/// Whether opening `path` would run schema migrations. Reads
+/// `user_version` on a read-only connection, so it never waits on or
+/// takes the write lock a running migration holds.
+pub fn needs_migration(path: &Path) -> Result<bool, StorageError> {
+    let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let version: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    Ok(version < schema::SCHEMA_VERSION)
+}
+
 impl Storage {
     /// Open or create a database at the given path.
     ///

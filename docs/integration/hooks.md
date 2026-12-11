@@ -161,7 +161,7 @@ Hook runtimes often spawn commands with a minimal environment where the install 
 }
 ```
 
-**Timeouts:** `session_start` and `prompt_submit` need 15s — context assembly is hybrid when models are installed (model load + query embedding adds a few seconds; background reindex is detached and doesn't block). Record-only events keep `--fts-only` because they never assemble a pack. `post_tool_use` needs 10s (usage resolution + write-back mining). `file_save` needs 20s (single-file reindex). `session_end` needs 30s (consolidation). `stop` needs 5s (event recording only).
+**Timeouts:** `session_start` and `prompt_submit` need 15s — context assembly is hybrid when models are installed (model load + query embedding adds a few seconds; background reindex is detached and doesn't block). Record-only events keep `--fts-only` because they never assemble a pack. `post_tool_use` needs 10s (usage resolution + write-back mining). `file_save` needs 20s (single-file reindex). `session_end` needs 30s (consolidation). `stop` needs 5s (event recording only). After an upgrade that changes the database schema, the first hook to fire hands the migration to a background `reindex-bg` and returns no output; hooks resume normally once the migration finishes, usually within seconds.
 
 **`--fts-only`:** forces lexical-only mode even when models are installed — useful for pack-producing events on constrained machines, at the cost of semantic retrieval in packs.
 

@@ -9,6 +9,7 @@
 //! `session_end`, runs consolidation.
 
 pub mod capture;
+mod capture_models;
 pub mod format;
 pub mod handlers;
 pub mod lifecycle;

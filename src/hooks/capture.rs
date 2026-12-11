@@ -12,7 +12,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::embed::{ModelType, NliModel, OnnxEmbeddingModel, OnnxNliModel};
+use crate::embed::NliModel;
 use crate::hooks::lifecycle::{
     LifecycleError, LifecycleEvent, LifecycleInput, handle_lifecycle_event,
 };
@@ -154,6 +154,14 @@ pub fn run_capture_event(input: &CaptureInput) -> Result<CaptureResult, CaptureE
         )));
     }
 
+    // A pending schema migration (an FTS rebuild on a large repo) can
+    // outlast the hook's timeout: hand it to the background worker and
+    // skip this event rather than hold the agent up.
+    if input.hook_json && crate::storage::needs_migration(&db_path).unwrap_or(false) {
+        super::reindex::spawn_reindex_bg(input.repo, true);
+        return Ok(CaptureResult::empty(""));
+    }
+
     let storage = Arc::new(Storage::open(&db_path, config.embedding.dimension)?);
 
     // Read prompt from file if specified, otherwise use inline prompt.
@@ -169,45 +177,8 @@ pub fn run_capture_event(input: &CaptureInput) -> Result<CaptureResult, CaptureE
         None => prompt.map(|s| s.to_string()),
     };
 
-    // Create embedding models unless FTS-only mode is requested.
-    // FTS-only mode skips ONNX runtime initialization entirely,
-    // making hook calls fast (~2s vs ~40s with model loading).
-    // Models are lazy-loaded — creating the objects is cheap; the
-    // actual ONNX runtime loads on first embed call.
-    let (query_model, code_model, nli_model) = if input.fts_only {
-        (
-            OnnxEmbeddingModel::unavailable(),
-            OnnxEmbeddingModel::unavailable(),
-            None,
-        )
-    } else {
-        let models_dir = crate::embed::models_dir();
-        let nli = OnnxNliModel::with_resource_config(
-            &models_dir,
-            &config.embedding.nli_model,
-            config.embedding.model_idle_ttl,
-            config.embedding.model_min_free_mb,
-        );
-        (
-            OnnxEmbeddingModel::with_resource_config(
-                ModelType::Knowledge,
-                &models_dir,
-                config.embedding.dimension,
-                &config.embedding.knowledge_model,
-                config.embedding.model_idle_ttl,
-                config.embedding.model_min_free_mb,
-            ),
-            OnnxEmbeddingModel::with_resource_config(
-                ModelType::Code,
-                &models_dir,
-                config.embedding.dimension,
-                &config.embedding.code_model,
-                config.embedding.model_idle_ttl,
-                config.embedding.model_min_free_mb,
-            ),
-            Some(nli),
-        )
-    };
+    let (query_model, code_model, nli_model) =
+        super::capture_models::hook_models(&config, input.fts_only);
     let nli_ref: Option<&dyn NliModel> = nli_model.as_ref().map(|m| m as &dyn NliModel);
 
     let lifecycle_input = LifecycleInput {
