@@ -52,7 +52,7 @@ Before making changes, read `docs/design/architecture.md` and `docs/dev/conventi
 1. **Open an issue** describing the problem or feature.
 2. **Fork and branch** from `master`.
 3. **Write tests** alongside the implementation. Every non-trivial change needs tests — see `docs/dev/testing.md` for guidance.
-4. **Verify:** `cargo build`, `cargo test`, `cargo clippy -- -D warnings`, `cargo fmt --check` all pass.
+4. **Verify:** `cargo build`, `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` all pass.
 5. **Keep commits focused.** One logical change per commit. Write commit messages that explain *why*, not *what*.
 6. **Open a PR** referencing the issue.
 

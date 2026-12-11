@@ -92,7 +92,7 @@ Before committing any change:
 ```bash
 cargo build --release
 cargo test
-cargo clippy -- -D warnings
+cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
 

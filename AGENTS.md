@@ -304,8 +304,8 @@ Dependabot and external PRs are verified locally before any remote
 merge — the global rule applies, with CogZ's gate made concrete:
 
 - Fetch the PR ref, merge into a local integration branch, run
-  `cargo build --release`, `cargo test`, `cargo clippy -- -D
-  warnings`, `cargo fmt --check`.
+  `cargo build --release`, `cargo test`, `cargo clippy
+  --all-targets -- -D warnings`, `cargo fmt --check`.
 - Merge only after all gates pass **and** the user approves. Remote
   CI green is not sufficient.
 - Major bumps (tree-sitter grammars, serde/toml, git2) get a
@@ -323,7 +323,7 @@ hygiene checks (file-size ratchet, docs drift) locally:
 
 - [ ] `cargo build --release` succeeds
 - [ ] `cargo test` passes (default, no models)
-- [ ] `cargo clippy -- -D warnings` passes
+- [ ] `cargo clippy --all-targets -- -D warnings` passes
 - [ ] `cargo fmt --check` passes
 - [ ] No integer entity IDs introduced (grep for `i64` in new code)
 - [ ] No direct DB writes outside `storage/` (file-first invariant)
