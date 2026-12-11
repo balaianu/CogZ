@@ -7,8 +7,8 @@
 use std::path::{Path, PathBuf};
 
 use super::{
+    Invocation,
     hook_payloads::{claude_shaped_patch, hooks_codex, hooks_devin},
-    shell_argv0,
 };
 use serde_json::{Value, json};
 
@@ -27,14 +27,14 @@ pub(super) struct Harness {
     repo_markers: &'static [&'static str],
     /// Marker paths relative to the user's home.
     home_markers: &'static [&'static str],
-    pub project_patches: fn(&Path, &str) -> Vec<Patch>,
-    pub user_patches: fn(&Path, &str) -> Vec<Patch>,
+    pub project_patches: fn(&Path, &Invocation) -> Vec<Patch>,
+    pub user_patches: fn(&Path, &Invocation) -> Vec<Patch>,
 }
 
 // ─── Payloads ─────────────────────────────────────────────────────
 
-fn mcp_entry(bin: &str) -> Value {
-    json!({"command": bin, "args": ["mcp-stdio"]})
+fn mcp_entry(inv: &Invocation) -> Value {
+    json!({"command": inv.command.clone(), "args": inv.args_tail(&["mcp-stdio"])})
 }
 
 /// Cursor's hooks.json is `{"version": 1, "hooks": {camelCase:
@@ -48,8 +48,8 @@ fn mcp_entry(bin: &str) -> Value {
 /// the event is recorded without generating an unconsumable pack.
 /// `preCompact` is observe-only the same way — the compaction event
 /// is recorded, nothing is emitted.
-fn cursor_hooks_patch(path: PathBuf, bin: &str) -> Patch {
-    let sb = shell_argv0(bin);
+fn cursor_hooks_patch(path: PathBuf, inv: &Invocation) -> Patch {
+    let sb = inv.shell_prefix();
     let e = |args: &str, timeout: u64| -> Value {
         json!([{
             "command": format!("{sb} capture-event {args} --hook-json --hook-format cursor"),
@@ -83,8 +83,8 @@ fn cursor_hooks_patch(path: PathBuf, bin: &str) -> Patch {
 /// `UserPromptSubmit` hook output is dropped by Copilot's command-hook
 /// runtime, so prompt_submit runs --fts-only (record-only). Copilot's
 /// versioned format has no matcher field, so file_save has no analog.
-fn copilot_hooks_patch(path: PathBuf, bin: &str) -> Patch {
-    let sb = shell_argv0(bin);
+fn copilot_hooks_patch(path: PathBuf, inv: &Invocation) -> Patch {
+    let sb = inv.shell_prefix();
     let e = |args: &str, timeout: u64| -> Value {
         json!([{
             "type": "command",
@@ -115,8 +115,8 @@ fn copilot_hooks_patch(path: PathBuf, bin: &str) -> Patch {
 /// hookSpecificOutput — capture-event echoes it back, so the native
 /// names tag correctly. PreCompress is advisory-only (no context
 /// injection) — record-only keeps the event record silent.
-fn gemini_settings_patch(path: PathBuf, bin: &str) -> Patch {
-    let sb = shell_argv0(bin);
+fn gemini_settings_patch(path: PathBuf, inv: &Invocation) -> Patch {
+    let sb = inv.shell_prefix();
     let g = |args: &str, timeout_ms: u64| -> Value {
         json!([{
             "name": "cogz",
@@ -128,7 +128,7 @@ fn gemini_settings_patch(path: PathBuf, bin: &str) -> Patch {
     Patch::Json(
         path,
         json!({
-            "mcpServers": {"cogz": mcp_entry(bin)},
+            "mcpServers": {"cogz": mcp_entry(inv)},
             "hooks": {
                 "SessionStart": [{"hooks": g("session_start", 15000)}],
                 "BeforeAgent": [{"matcher": "*", "hooks": g("prompt_submit", 15000)}],
@@ -147,25 +147,25 @@ fn gemini_settings_patch(path: PathBuf, bin: &str) -> Patch {
     )
 }
 
-fn mcp_json_patch(path: PathBuf, bin: &str) -> Patch {
-    mcp_json_patch_with(path, mcp_entry(bin))
+fn mcp_json_patch(path: PathBuf, inv: &Invocation) -> Patch {
+    mcp_json_patch_with(path, mcp_entry(inv))
 }
 
 /// Cursor requires an explicit `type` on stdio servers — a missing or
 /// Copilot-style `local` type fails registration silently.
-fn cursor_mcp_patch(path: PathBuf, bin: &str) -> Patch {
+fn cursor_mcp_patch(path: PathBuf, inv: &Invocation) -> Patch {
     mcp_json_patch_with(
         path,
-        json!({"type": "stdio", "command": bin, "args": ["mcp-stdio"]}),
+        json!({"type": "stdio", "command": inv.command.clone(), "args": inv.args_tail(&["mcp-stdio"])}),
     )
 }
 
 /// Copilot's MCP shape is `type: "local"` plus a `tools` allowlist —
 /// without `tools` the server's tools are not exposed.
-fn copilot_mcp_patch(path: PathBuf, bin: &str) -> Patch {
+fn copilot_mcp_patch(path: PathBuf, inv: &Invocation) -> Patch {
     mcp_json_patch_with(
         path,
-        json!({"type": "local", "command": bin, "args": ["mcp-stdio"], "tools": ["*"]}),
+        json!({"type": "local", "command": inv.command.clone(), "args": inv.args_tail(&["mcp-stdio"]), "tools": ["*"]}),
     )
 }
 
@@ -173,10 +173,17 @@ fn mcp_json_patch_with(path: PathBuf, entry: Value) -> Patch {
     Patch::Json(path, json!({"mcpServers": {"cogz": entry}}))
 }
 
-fn codex_mcp_patch(path: PathBuf, bin: &str) -> Patch {
+fn codex_mcp_patch(path: PathBuf, inv: &Invocation) -> Patch {
     let mut cogz_server = toml::Table::new();
-    cogz_server.insert("command".into(), bin.into());
-    cogz_server.insert("args".into(), vec!["mcp-stdio"].into());
+    cogz_server.insert("command".into(), inv.command.clone().into());
+    cogz_server.insert(
+        "args".into(),
+        inv.args_tail(&["mcp-stdio"])
+            .into_iter()
+            .map(toml::Value::String)
+            .collect::<Vec<_>>()
+            .into(),
+    );
     let mut mcp_servers = toml::Table::new();
     mcp_servers.insert("cogz".into(), cogz_server.into());
     let mut root = toml::Table::new();
@@ -186,106 +193,106 @@ fn codex_mcp_patch(path: PathBuf, bin: &str) -> Patch {
 
 // ─── Harness table ────────────────────────────────────────────────
 
-fn claude_project(repo: &Path, bin: &str) -> Vec<Patch> {
+fn claude_project(repo: &Path, inv: &Invocation) -> Vec<Patch> {
     vec![
-        mcp_json_patch(repo.join(".mcp.json"), bin),
+        mcp_json_patch(repo.join(".mcp.json"), inv),
         claude_shaped_patch(
             repo.join(".claude/settings.json"),
-            bin,
+            inv,
             "Edit|Write|MultiEdit|NotebookEdit",
         ),
     ]
 }
 
-fn claude_user(home: &Path, bin: &str) -> Vec<Patch> {
+fn claude_user(home: &Path, inv: &Invocation) -> Vec<Patch> {
     vec![
-        mcp_json_patch(home.join(".claude.json"), bin),
+        mcp_json_patch(home.join(".claude.json"), inv),
         claude_shaped_patch(
             home.join(".claude/settings.json"),
-            bin,
+            inv,
             "Edit|Write|MultiEdit|NotebookEdit",
         ),
     ]
 }
 
-fn cursor_project(repo: &Path, bin: &str) -> Vec<Patch> {
+fn cursor_project(repo: &Path, inv: &Invocation) -> Vec<Patch> {
     vec![
-        cursor_mcp_patch(repo.join(".cursor/mcp.json"), bin),
-        cursor_hooks_patch(repo.join(".cursor/hooks.json"), bin),
+        cursor_mcp_patch(repo.join(".cursor/mcp.json"), inv),
+        cursor_hooks_patch(repo.join(".cursor/hooks.json"), inv),
     ]
 }
 
-fn cursor_user(home: &Path, bin: &str) -> Vec<Patch> {
+fn cursor_user(home: &Path, inv: &Invocation) -> Vec<Patch> {
     vec![
-        cursor_mcp_patch(home.join(".cursor/mcp.json"), bin),
-        cursor_hooks_patch(home.join(".cursor/hooks.json"), bin),
+        cursor_mcp_patch(home.join(".cursor/mcp.json"), inv),
+        cursor_hooks_patch(home.join(".cursor/hooks.json"), inv),
     ]
 }
 
-fn codex_hooks_patch(path: PathBuf, bin: &str) -> Patch {
+fn codex_hooks_patch(path: PathBuf, inv: &Invocation) -> Patch {
     Patch::Json(
         path,
-        json!({"hooks": hooks_codex(bin, "Edit|Write|NotebookEdit|apply_patch|edit|write")}),
+        json!({"hooks": hooks_codex(inv, "Edit|Write|NotebookEdit|apply_patch|edit|write")}),
     )
 }
 
-fn codex_project(repo: &Path, bin: &str) -> Vec<Patch> {
+fn codex_project(repo: &Path, inv: &Invocation) -> Vec<Patch> {
     vec![
-        codex_mcp_patch(repo.join(".codex/config.toml"), bin),
-        codex_hooks_patch(repo.join(".codex/hooks.json"), bin),
+        codex_mcp_patch(repo.join(".codex/config.toml"), inv),
+        codex_hooks_patch(repo.join(".codex/hooks.json"), inv),
     ]
 }
 
-fn codex_user(home: &Path, bin: &str) -> Vec<Patch> {
+fn codex_user(home: &Path, inv: &Invocation) -> Vec<Patch> {
     vec![
-        codex_mcp_patch(home.join(".codex/config.toml"), bin),
-        codex_hooks_patch(home.join(".codex/hooks.json"), bin),
+        codex_mcp_patch(home.join(".codex/config.toml"), inv),
+        codex_hooks_patch(home.join(".codex/hooks.json"), inv),
     ]
 }
 
-fn gemini_project(repo: &Path, bin: &str) -> Vec<Patch> {
+fn gemini_project(repo: &Path, inv: &Invocation) -> Vec<Patch> {
     vec![gemini_settings_patch(
         repo.join(".gemini/settings.json"),
-        bin,
+        inv,
     )]
 }
 
-fn gemini_user(home: &Path, bin: &str) -> Vec<Patch> {
+fn gemini_user(home: &Path, inv: &Invocation) -> Vec<Patch> {
     vec![gemini_settings_patch(
         home.join(".gemini/settings.json"),
-        bin,
+        inv,
     )]
 }
 
-fn copilot_project(repo: &Path, bin: &str) -> Vec<Patch> {
+fn copilot_project(repo: &Path, inv: &Invocation) -> Vec<Patch> {
     vec![
-        copilot_mcp_patch(repo.join(".mcp.json"), bin),
-        copilot_hooks_patch(repo.join(".github/hooks/cogz.json"), bin),
+        copilot_mcp_patch(repo.join(".mcp.json"), inv),
+        copilot_hooks_patch(repo.join(".github/hooks/cogz.json"), inv),
     ]
 }
 
-fn copilot_user(home: &Path, bin: &str) -> Vec<Patch> {
+fn copilot_user(home: &Path, inv: &Invocation) -> Vec<Patch> {
     vec![
-        copilot_mcp_patch(home.join(".copilot/mcp-config.json"), bin),
-        copilot_hooks_patch(home.join(".copilot/hooks/cogz.json"), bin),
+        copilot_mcp_patch(home.join(".copilot/mcp-config.json"), inv),
+        copilot_hooks_patch(home.join(".copilot/hooks/cogz.json"), inv),
     ]
 }
 
-fn devin_project(repo: &Path, bin: &str) -> Vec<Patch> {
+fn devin_project(repo: &Path, inv: &Invocation) -> Vec<Patch> {
     vec![
-        mcp_json_patch(repo.join(".devin/mcp_config.json"), bin),
+        mcp_json_patch(repo.join(".devin/mcp_config.json"), inv),
         // .devin/hooks.v1.json IS the hooks object — no wrapper key.
-        Patch::Json(repo.join(".devin/hooks.v1.json"), hooks_devin(bin)),
+        Patch::Json(repo.join(".devin/hooks.v1.json"), hooks_devin(inv)),
     ]
 }
 
-fn devin_user(home: &Path, bin: &str) -> Vec<Patch> {
+fn devin_user(home: &Path, inv: &Invocation) -> Vec<Patch> {
     vec![
-        mcp_json_patch(home.join(".config/devin/mcp_config.json"), bin),
+        mcp_json_patch(home.join(".config/devin/mcp_config.json"), inv),
         // config.json nests the same map under the "hooks" key.
         Patch::Json(
             home.join(".config/devin/config.json"),
-            json!({"hooks": hooks_devin(bin)}),
+            json!({"hooks": hooks_devin(inv)}),
         ),
     ]
 }

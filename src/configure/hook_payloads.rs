@@ -5,11 +5,11 @@ use std::path::PathBuf;
 
 use serde_json::{Map, Value, json};
 
+use super::Invocation;
 use super::harnesses::Patch;
-use super::shell_argv0;
 
-fn hook_cmd(bin: &str, args: &str) -> String {
-    format!("{} capture-event {args}", shell_argv0(bin))
+fn hook_cmd(inv: &Invocation, args: &str) -> String {
+    format!("{} capture-event {args}", inv.shell_prefix())
 }
 
 /// Claude-shaped matcher-group entry. `timeout` is in seconds for
@@ -26,9 +26,9 @@ fn hook_entry(command: &str, timeout: u64, matcher: &str) -> Value {
     Value::Object(group)
 }
 
-fn hook_entries(bin: &str, args: &str, timeout: u64, matcher: &str) -> Value {
+fn hook_entries(inv: &Invocation, args: &str, timeout: u64, matcher: &str) -> Value {
     json!([hook_entry(
-        &hook_cmd(bin, &format!("{args} --hook-json")),
+        &hook_cmd(inv, &format!("{args} --hook-json")),
         timeout,
         matcher
     )])
@@ -41,26 +41,26 @@ fn hook_entries(bin: &str, args: &str, timeout: u64, matcher: &str) -> Value {
 /// PostCompact output schema can inject context, so a populated
 /// emission would fail validation — SessionStart refires on
 /// compaction (source=compact) and carries re-injection instead.
-fn hooks_canonical(bin: &str, edit_matcher: &str) -> Map<String, Value> {
+fn hooks_canonical(inv: &Invocation, edit_matcher: &str) -> Map<String, Value> {
     let mut map = Map::new();
     map.insert(
         "SessionStart".into(),
-        hook_entries(bin, "session_start", 15, ""),
+        hook_entries(inv, "session_start", 15, ""),
     );
     map.insert(
         "UserPromptSubmit".into(),
-        hook_entries(bin, "prompt_submit", 15, ""),
+        hook_entries(inv, "prompt_submit", 15, ""),
     );
     map.insert(
         "PostToolUse".into(),
         json!([
             hook_entry(
-                &hook_cmd(bin, "post_tool_use --hook-json --fts-only"),
+                &hook_cmd(inv, "post_tool_use --hook-json --fts-only"),
                 10,
                 ""
             ),
             hook_entry(
-                &hook_cmd(bin, "file_save --hook-json --fts-only"),
+                &hook_cmd(inv, "file_save --hook-json --fts-only"),
                 20,
                 edit_matcher
             ),
@@ -68,12 +68,12 @@ fn hooks_canonical(bin: &str, edit_matcher: &str) -> Map<String, Value> {
     );
     map.insert(
         "SessionEnd".into(),
-        hook_entries(bin, "session_end --fts-only", 30, ""),
+        hook_entries(inv, "session_end --fts-only", 30, ""),
     );
-    map.insert("Stop".into(), hook_entries(bin, "stop --fts-only", 5, ""));
+    map.insert("Stop".into(), hook_entries(inv, "stop --fts-only", 5, ""));
     map.insert(
         "PostCompact".into(),
-        hook_entries(bin, "session_start --fts-only --record-only", 15, ""),
+        hook_entries(inv, "session_start --fts-only --record-only", 15, ""),
     );
     map
 }
@@ -84,12 +84,12 @@ fn hooks_canonical(bin: &str, edit_matcher: &str) -> Map<String, Value> {
 /// Devin documents it for post-compaction re-injection, and the
 /// stdin `hook_event_name` echo tags the output with the event the
 /// consumer actually fired.
-pub(super) fn hooks_devin(bin: &str) -> Value {
-    let mut hooks = hooks_canonical(bin, "edit|write|notebook_edit");
+pub(super) fn hooks_devin(inv: &Invocation) -> Value {
+    let mut hooks = hooks_canonical(inv, "edit|write|notebook_edit");
     hooks.remove("PostCompact");
     hooks.insert(
         "PostCompaction".into(),
-        hook_entries(bin, "session_start --fts-only", 15, ""),
+        hook_entries(inv, "session_start --fts-only", 15, ""),
     );
     Value::Object(hooks)
 }
@@ -97,15 +97,15 @@ pub(super) fn hooks_devin(bin: &str) -> Value {
 /// Codex speaks the canonical map but clamps SessionEnd hooks to 3
 /// seconds max (1s default) — consolidation runs best-effort inside
 /// the cap.
-pub(super) fn hooks_codex(bin: &str, edit_matcher: &str) -> Value {
-    let mut hooks = hooks_canonical(bin, edit_matcher);
+pub(super) fn hooks_codex(inv: &Invocation, edit_matcher: &str) -> Value {
+    let mut hooks = hooks_canonical(inv, edit_matcher);
     hooks.insert(
         "SessionEnd".into(),
-        hook_entries(bin, "session_end --fts-only", 3, ""),
+        hook_entries(inv, "session_end --fts-only", 3, ""),
     );
     Value::Object(hooks)
 }
 
-pub(super) fn claude_shaped_patch(path: PathBuf, bin: &str, edit_matcher: &str) -> Patch {
-    Patch::Json(path, json!({"hooks": hooks_canonical(bin, edit_matcher)}))
+pub(super) fn claude_shaped_patch(path: PathBuf, inv: &Invocation, edit_matcher: &str) -> Patch {
+    Patch::Json(path, json!({"hooks": hooks_canonical(inv, edit_matcher)}))
 }
