@@ -4,9 +4,113 @@ All notable changes to this project are documented here. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 this project uses [Semantic Versioning](https://semver.org/).
 
+Each tagged release also has full notes in `release-notes/vX.Y.Z.md`;
+the release workflow publishes that file as the GitHub release body.
+This file keeps a one-line summary per release and collects
+unreleased changes until the next version is cut.
+
 ## [Unreleased]
 
-Independent audit remediation pass (pre-release hardening).
+### Security
+
+- The secret scanner no longer refuses files containing URLs with a
+  port and an `@` path (`localhost:5173/@vite/client`) or settings like
+  `SORT_KEY=created_at`.
+- A confirmed `doctor --purge-telemetry` now zeroes freed pages,
+  truncates the WAL and vacuums, so purged text is unrecoverable.
+- Hook commands shell-quote the binary path, so install paths with `$`,
+  backticks or quotes no longer reach `sh -c` unescaped.
+- Models and the ONNX Runtime library are never resolved under the
+  working directory when `HOME` is unset.
+- Rules edited or added since the last commit render as
+  `last change: uncommitted (unreviewed)`.
+
+### Correctness
+
+- The MCP server keeps each repo's `force_fts_only`, `auto_download`
+  and `code_embeddings` settings to that repo.
+- `index.split_identifiers` is recorded per database; changing it
+  rewrites existing search terms on the next index.
+- `--record-only` hook firings no longer close or log pack deliveries.
+- Rule provenance renders for committed rules and no longer needs a
+  `git` binary.
+- A handed-off `embed-bg` takes `.bg.lock` itself, keeping one
+  background worker per repo.
+- `get_callers`, `get_impact` and `find_orphans` ignore stale entities;
+  `get_impact` keeps the nearest dependents when it hits its limit.
+- Changing a file's `id` in place retires the old database row.
+- `update_knowledge` rollback and the ONNX Runtime install write
+  atomically.
+- `doctor --prune-observations --purge-telemetry --confirm` runs both.
+
+### Operations
+
+- Project-scope `cogz configure` writes a portable `cogz` command;
+  `--global` writes the absolute binary path. It warns when `cogz` is
+  not on PATH or when it would wire a cargo build output.
+- The first hook after a schema upgrade hands the migration to a
+  background worker instead of running it inside the hook timeout.
+- `cogz index` adds new ignore patterns (`.*.tmp`) to generated
+  `.cogz/.gitignore` files from older releases.
+- CI: the file-size ratchet covers `tests/` and follows shrinking files
+  down; the docs check also guards schema version, MSRV and tool counts.
+
+## [0.6.13] - 2026-12-10
+
+Fixes CI dependency drift; serde_json advisory refresh. See `release-notes/v0.6.13.md`.
+
+## [0.6.12] - 2026-11-25
+
+Dependency batch plus a fix for a transitive dependency advisory. See `release-notes/v0.6.12.md`.
+
+## [0.6.11] - 2026-11-22
+
+Dependency batch on top of the v0.6.10 fix. See `release-notes/v0.6.11.md`.
+
+## [0.6.10] - 2026-11-22
+
+Linux binaries no longer crash with SIGILL on CPUs without AVX2. See `release-notes/v0.6.10.md`.
+
+## [0.6.9] - 2026-11-22
+
+Dependency batch clearing five RUSTSEC advisories; CI hygiene. See `release-notes/v0.6.9.md`.
+
+## [0.6.8] - 2026-10-31
+
+Republishes v0.6.7 with the full platform asset set. See `release-notes/v0.6.8.md`.
+
+## [0.6.7] - 2026-10-31
+
+Hook output contracts fixed across supported agents. See `release-notes/v0.6.7.md`.
+
+## [0.6.6] - 2026-10-27
+
+`--hook-json` silent skips emit empty stdout instead of `{}`. See `release-notes/v0.6.6.md`.
+
+## [0.6.5] - 2026-10-26
+
+`configure` repairs stale entries and quotes paths with whitespace. See `release-notes/v0.6.5.md`.
+
+## [0.6.4] - 2026-10-26
+
+`configure` writes commands that work without `~/.local/bin` on PATH. See `release-notes/v0.6.4.md`.
+
+## [0.6.3] - 2026-10-18
+
+Fixes an intermittent Windows failure when two processes open one database. See `release-notes/v0.6.3.md`.
+
+## [0.6.2] - 2026-10-16
+
+Fixes a Windows bug that broke every write path in 0.6.0/0.6.1. See `release-notes/v0.6.2.md`.
+
+## [0.6.1] - 2026-10-16
+
+TLS stack security fixes, accurate MSRV, macOS CI fix. See `release-notes/v0.6.1.md`.
+
+## [0.6.0] - 2026-10-16
+
+Independent audit remediation pass (pre-release hardening). Full notes:
+`release-notes/v0.6.0.md`.
 
 ### Security
 
