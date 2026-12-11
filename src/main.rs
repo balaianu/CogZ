@@ -446,7 +446,7 @@ fn run_configure(repo: &std::path::Path, arg: &str, global: bool) -> anyhow::Res
     };
     print!(
         "{}",
-        cogz::configure::run(repo, arg, scope, &home, &cogz::configure::self_bin())?
+        cogz::configure::run(repo, arg, scope, &home, cogz::configure::invocation())?
     );
     Ok(())
 }

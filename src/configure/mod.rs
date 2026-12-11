@@ -18,10 +18,12 @@ use serde_json::{Map, Value};
 mod apply;
 mod harnesses;
 mod hook_payloads;
+mod invocation;
 
 use apply::apply;
 use harnesses::{HARNESSES, Harness, Patch};
 pub use harnesses::{detect, harness_ids};
+pub use invocation::{Invocation, invocation};
 
 /// Where config files land: inside the repo, or under the user's home.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -166,7 +168,11 @@ fn hook_key(v: &Value) -> Option<(String, Vec<String>)> {
 fn command_key(cmd: &str) -> String {
     let (argv0, rest) = split_argv0(cmd);
     let rtoks: Vec<&str> = rest.split_whitespace().collect();
-    if argv0_base(argv0) == "cogz"
+    // Native hooks start with a cogz binary path; npm-shim hooks start
+    // with `npx` and carry the pinned spec as a token. Both are cogz.
+    let is_cogz =
+        argv0_base(argv0) == "cogz" || rtoks.iter().any(|t| t.starts_with("@balaianu/cogz"));
+    if is_cogz
         && let Some(verb) = rtoks
             .iter()
             .position(|t| *t == "capture-event")
@@ -203,15 +209,38 @@ fn argv0_base(argv0: &str) -> &str {
     base.strip_suffix(".exe").unwrap_or(base)
 }
 
+/// Does an argv[0] plus args pair invoke cogz? Native shape is any
+/// cogz binary path; npm shape is `npx … @balaianu/cogz…` — either
+/// flavor counts as wired.
+fn invokes_cogz(argv0: &str, args_contain: impl Fn(&str) -> bool) -> bool {
+    if argv0_base(argv0) == "cogz" {
+        return true;
+    }
+    matches!(argv0_base(argv0), "npx" | "npx.cmd") && args_contain("@balaianu/cogz")
+}
+
 /// An MCP server entry already wired to `cogz mcp-stdio` — any argv[0]
-/// path variant counts. Mirrors hook dedup: a hand-maintained entry
+/// path variant counts, including the pinned npx invocation the npm
+/// shim generates. Mirrors hook dedup: a hand-maintained entry
 /// pointing at a different binary location or carrying extra keys
 /// (`env`, `cwd`) is user wiring, not a gap to fill.
 fn is_cogz_server(obj: &Map<String, Value>) -> bool {
     let Some(cmd) = obj.get("command").and_then(|c| c.as_str()) else {
         return false;
     };
-    if argv0_base(split_argv0(cmd).0) != "cogz" {
+    let args_have = |needle: &str| {
+        cmd.contains(needle)
+            || obj
+                .get("args")
+                .and_then(|a| a.as_array())
+                .is_some_and(|args| {
+                    args.iter().any(|a| {
+                        a.as_str()
+                            .is_some_and(|s| s == needle || s.starts_with(&format!("{needle}@")))
+                    })
+                })
+    };
+    if !invokes_cogz(split_argv0(cmd).0, |n| args_have(n)) && !cmd.contains("@balaianu/cogz") {
         return false;
     }
     cmd.contains("mcp-stdio")
@@ -256,7 +285,14 @@ fn is_cogz_server_table(t: &toml_edit::Table) -> bool {
     let Some(cmd) = t.get("command").and_then(|c| c.as_str()) else {
         return false;
     };
-    if argv0_base(split_argv0(cmd).0) != "cogz" {
+    let args_have_pin = cmd.contains("@balaianu/cogz")
+        || t.get("args")
+            .and_then(|a| a.as_array())
+            .is_some_and(|args| {
+                args.iter()
+                    .any(|a| a.as_str().is_some_and(|s| s.starts_with("@balaianu/cogz")))
+            });
+    if argv0_base(split_argv0(cmd).0) != "cogz" && !args_have_pin {
         return false;
     }
     cmd.contains("mcp-stdio")
@@ -292,21 +328,29 @@ pub(super) fn shell_argv0(bin: &str) -> String {
 
 /// Configure the named harnesses (or `auto`) for `repo` at `scope`.
 /// `home` is the user's home directory — a parameter so tests can
-/// supply a fake HOME. `bin` is argv[0] written into generated hook and
-/// MCP commands — callers pass `self_bin()`.
+/// supply a fake HOME. `inv` is how generated hook and MCP commands
+/// invoke cogz — callers pass `invocation()`; a bare `&str` means a
+/// native binary path.
 ///
 /// Returns the report text for the caller to print.
-pub fn run(repo: &Path, arg: &str, scope: Scope, home: &Path, bin: &str) -> Result<String> {
+pub fn run(
+    repo: &Path,
+    arg: &str,
+    scope: Scope,
+    home: &Path,
+    inv: impl Into<Invocation>,
+) -> Result<String> {
+    let inv = inv.into();
     let targets = resolve_targets(arg, repo, home)?;
     let mut report = String::new();
     for h in targets {
         report.push_str(&format!("{}:\n", h.id));
         let patches = match scope {
-            Scope::Project => (h.project_patches)(repo, bin),
-            Scope::User => (h.user_patches)(home, bin),
+            Scope::Project => (h.project_patches)(repo, &inv),
+            Scope::User => (h.user_patches)(home, &inv),
         };
         for patch in &patches {
-            match apply(patch, bin)? {
+            match apply(patch, &inv)? {
                 Outcome::Written { path, backed_up } => {
                     let note = if backed_up {
                         " (backup: .cogz.bak)"
@@ -321,6 +365,15 @@ pub fn run(repo: &Path, arg: &str, scope: Scope, home: &Path, bin: &str) -> Resu
             }
         }
     }
+    if inv.is_npm() {
+        report.push_str(
+            "note: hooks invoke cogz through npx — correct, but each hook\n\
+             event pays node startup (~100-300ms). For a heavy hook setup\n\
+             the native binary is faster:\n\
+             curl -fsSL https://raw.githubusercontent.com/balaianu/CogZ/master/install.sh | bash\n\
+             then re-run `cogz configure` so entries rewrite to the native path.\n",
+        );
+    }
     Ok(report)
 }
 
@@ -328,3 +381,5 @@ pub fn run(repo: &Path, arg: &str, scope: Scope, home: &Path, bin: &str) -> Resu
 mod tests;
 #[cfg(test)]
 mod tests_merge;
+#[cfg(test)]
+mod tests_npm;
