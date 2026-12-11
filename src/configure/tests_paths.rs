@@ -165,9 +165,9 @@ fn bare_cogz_toml_mcp_command_is_upgraded_in_user_scope() {
     assert_eq!(entry["args"][0].as_str().unwrap(), "mcp-stdio");
 }
 
-/// A `bin` containing whitespace (`C:\Users\<name>\…`) must be
-/// double-quoted in hook command strings so shell-splitting keeps it
-/// one token; MCP `command` fields take the raw path (direct argv[0]).
+/// A `bin` containing whitespace (`C:\Users\<name>\…`) must be quoted
+/// in hook command strings so shell-splitting keeps it one token; MCP
+/// `command` fields take the raw path (direct argv[0]).
 #[test]
 fn bin_with_spaces_is_quoted_in_hooks_raw_in_mcp() {
     let (repo, home) = dirs();
@@ -179,7 +179,8 @@ fn bin_with_spaces_is_quoted_in_hooks_raw_in_mcp() {
     let cmd = hooks["hooks"]["SessionStart"][0]["hooks"][0]["command"]
         .as_str()
         .unwrap();
-    let quoted = format!("\"{bin}\"");
+    let quoted = super::shell_argv0(bin);
+    assert_ne!(quoted, bin);
     assert!(cmd.starts_with(&quoted), "spaced bin unquoted: {cmd}");
 
     let mcp = read_json(&home.path().join(".config/devin/mcp_config.json"));
@@ -207,6 +208,63 @@ fn bin_with_spaces_is_quoted_in_hooks_raw_in_mcp() {
     assert_eq!(cmds.len(), 1, "upgrade must not duplicate: {cmds:?}");
     assert_eq!(
         cmds[0],
-        format!("\"{bin}\" capture-event session_start --hook-json")
+        format!("{quoted} capture-event session_start --hook-json")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn hook_argv0_survives_sh_for_shell_special_paths() {
+    for bin in [
+        "/opt/cogz/bin/cogz",
+        "/home/Jane Doe/bin/cogz",
+        "/tmp/$HOME/cogz",
+        "/tmp/a`id`b/cogz",
+        "/tmp/it's/cogz",
+        "/tmp/say \"hi\"/cogz",
+        "/tmp/a;b&c|d/cogz",
+    ] {
+        let script = format!("printf '%s' {}", super::shell_argv0(bin));
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(&script)
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), bin, "{script}");
+        // Dedup must read the quoted word back as the same argv[0].
+        let cmd = format!(
+            "{} capture-event session_start --hook-json",
+            super::shell_argv0(bin)
+        );
+        assert_eq!(super::split_argv0(&cmd).0, bin);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn rerun_requotes_entries_written_with_legacy_quoting() {
+    let (repo, home) = dirs();
+    let bin = "/opt/Jane Doe/cogz";
+    let cfg = home.path().join(".config/devin/config.json");
+    fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+    fs::write(
+        &cfg,
+        r#"{"hooks":{"SessionStart":[{"matcher":"","hooks":[
+            {"type":"command","command":"\"/opt/Jane Doe/cogz\" capture-event session_start --hook-json","timeout":5}
+        ]}]}}"#,
+    )
+    .unwrap();
+    run(repo.path(), "devin", Scope::User, home.path(), bin).unwrap();
+    let merged = read_json(&cfg);
+    let cmds: Vec<&str> = merged["hooks"]["SessionStart"][0]["hooks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|h| h["command"].as_str())
+        .filter(|c| c.contains("session_start"))
+        .collect();
+    assert_eq!(
+        cmds,
+        ["'/opt/Jane Doe/cogz' capture-event session_start --hook-json"]
     );
 }

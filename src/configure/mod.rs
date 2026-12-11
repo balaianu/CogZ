@@ -166,7 +166,7 @@ fn hook_key(v: &Value) -> Option<(String, Vec<String>)> {
 fn command_key(cmd: &str) -> String {
     let (argv0, rest) = split_argv0(cmd);
     let rtoks: Vec<&str> = rest.split_whitespace().collect();
-    if argv0_base(argv0) == "cogz"
+    if argv0_base(&argv0) == "cogz"
         && let Some(verb) = rtoks
             .iter()
             .position(|t| *t == "capture-event")
@@ -175,25 +175,38 @@ fn command_key(cmd: &str) -> String {
         return format!("cogz-event:{verb}");
     }
     let mut owned: Vec<String> = rtoks.iter().map(|t| t.to_string()).collect();
-    owned.push(argv0_base(argv0).to_string());
+    owned.push(argv0_base(&argv0).to_string());
     owned.sort();
     owned.join(" ")
 }
 
-/// Split a command string into argv[0] and the remainder. A
-/// double-quoted argv[0] may span whitespace; an unquoted argv[0] is
-/// the first token.
-fn split_argv0(cmd: &str) -> (&str, &str) {
+/// Split a command string into argv[0] and the remainder. argv[0] is
+/// one shell word: single-quoted segments (with the `'\\''` idiom),
+/// double-quoted segments, and bare characters, ending at unquoted
+/// whitespace. Bare backslashes stay literal so Windows paths survive.
+fn split_argv0(cmd: &str) -> (std::borrow::Cow<'_, str>, &str) {
     let t = cmd.trim_start();
-    if let Some(r) = t.strip_prefix('"')
-        && let Some(i) = r.find('"')
-    {
-        return (&r[..i], r[i + 1..].trim_start());
+    let mut word = String::new();
+    let mut chars = t.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            c if c.is_whitespace() => return (word.into(), t[i..].trim_start()),
+            '\'' | '"' => {
+                for (_, q) in chars.by_ref() {
+                    if q == c {
+                        break;
+                    }
+                    word.push(q);
+                }
+            }
+            '\\' if chars.peek().is_some_and(|&(_, n)| n == '\'') => {
+                chars.next();
+                word.push('\'');
+            }
+            c => word.push(c),
+        }
     }
-    match t.find(char::is_whitespace) {
-        Some(i) => (&t[..i], t[i..].trim_start()),
-        None => (t, ""),
-    }
+    (word.into(), "")
 }
 
 /// Basename of an argv[0], `.exe` stripped —
@@ -211,7 +224,7 @@ fn is_cogz_server(obj: &Map<String, Value>) -> bool {
     let Some(cmd) = obj.get("command").and_then(|c| c.as_str()) else {
         return false;
     };
-    if argv0_base(split_argv0(cmd).0) != "cogz" {
+    if argv0_base(&split_argv0(cmd).0) != "cogz" {
         return false;
     }
     cmd.contains("mcp-stdio")
@@ -256,7 +269,7 @@ fn is_cogz_server_table(t: &toml_edit::Table) -> bool {
     let Some(cmd) = t.get("command").and_then(|c| c.as_str()) else {
         return false;
     };
-    if argv0_base(split_argv0(cmd).0) != "cogz" {
+    if argv0_base(&split_argv0(cmd).0) != "cogz" {
         return false;
     }
     cmd.contains("mcp-stdio")
@@ -278,11 +291,29 @@ pub fn self_bin() -> String {
         .unwrap_or_else(|_| "cogz".to_string())
 }
 
-/// argv[0] safe to embed in a generated hook command string —
-/// double-quoted when the path contains whitespace so shell-splitting
-/// keeps it one token. MCP `command` fields carry the raw path
-/// instead (argv[0] passed directly, not shell-parsed).
+/// argv[0] safe to embed in a generated hook command string. MCP
+/// `command` fields carry the raw path instead (argv[0] passed
+/// directly, not shell-parsed).
+///
+/// Unix hooks run under `sh -c`, so any shell-special character
+/// (`$`, backtick, quotes, whitespace) is single-quoted. Windows paths
+/// cannot contain `"`, so double quotes around whitespace suffice there.
 pub(super) fn shell_argv0(bin: &str) -> String {
+    if cfg!(windows) {
+        return legacy_shell_argv0(bin);
+    }
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+:@%,=".contains(c);
+    if !bin.is_empty() && bin.chars().all(plain) {
+        bin.to_string()
+    } else {
+        format!("'{}'", bin.replace('\'', "'\\''"))
+    }
+}
+
+/// Quoting written by releases before POSIX quoting: double quotes,
+/// only around paths with whitespace. Still recognised so `configure`
+/// upgrades those entries instead of adding a duplicate.
+pub(super) fn legacy_shell_argv0(bin: &str) -> String {
     if bin.chars().any(char::is_whitespace) {
         format!("\"{bin}\"")
     } else {

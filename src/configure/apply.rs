@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde_json::{Map, Value};
 
-use super::{Outcome, Patch, merge_json, merge_toml_doc, shell_argv0};
+use super::{Outcome, Patch, legacy_shell_argv0, merge_json, merge_toml_doc, shell_argv0};
 
 /// Read, merge, and write one file. Returns the outcome; parse errors
 /// on an existing file abort rather than clobber.
@@ -140,16 +140,23 @@ fn rewrite_argv0(s: &str, upgrade: &Upgrade<'_>) -> Option<String> {
         Upgrade::ToAbsolute { bin } => ("cogz", *bin),
         Upgrade::ToPortable { local_bin } => (*local_bin, "cogz"),
     };
-    if from == to {
-        return None;
-    }
     // MCP `command` fields hold the raw path; hook command strings
     // hold the shell-quoted argv[0] followed by arguments.
     if s == from {
-        return Some(to.to_string());
+        return (from != to).then(|| to.to_string());
     }
-    let rest = s.strip_prefix(&format!("{} ", shell_argv0(from)))?;
-    Some(format!("{} {rest}", shell_argv0(to)))
+    let target = shell_argv0(to);
+    // The target's own legacy quoting is included so a re-run requotes
+    // entries an older release wrote for the same binary.
+    [
+        shell_argv0(from),
+        legacy_shell_argv0(from),
+        legacy_shell_argv0(to),
+    ]
+    .into_iter()
+    .filter(|prefix| *prefix != target)
+    .find_map(|prefix| s.strip_prefix(&format!("{prefix} ")).map(str::to_owned))
+    .map(|rest| format!("{target} {rest}"))
 }
 
 fn upgrade_json(v: &mut Value, upgrade: &Upgrade<'_>) {
