@@ -4,13 +4,15 @@
 //! the new binary if newer, verifies the checksum, and atomically
 //! replaces the current binary.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use serde::Deserialize;
+mod fetch;
 
-use crate::net::{api_agent, download_agent};
+use fetch::{
+    Release, download_file, fetch_latest_release, find_asset_url, find_checksum, find_checksum_url,
+    platform_asset_name, sha256_file,
+};
 
-const GITHUB_API: &str = "https://api.github.com/repos/balaianu/CogZ/releases/latest";
 const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Error during self-update.
@@ -28,21 +30,10 @@ pub enum UpdateError {
     ChecksumManifestNotFound,
     #[error("no suitable asset found in release")]
     NoAsset,
+    #[error("{hint}")]
+    NpmShimManaged { hint: String },
     #[error("self-update is not supported on {0}")]
     UnsupportedPlatform(String),
-}
-
-/// GitHub release response (partial).
-#[derive(Debug, Deserialize)]
-struct Release {
-    tag_name: String,
-    assets: Vec<Asset>,
-}
-
-#[derive(Debug, Deserialize)]
-struct Asset {
-    name: String,
-    browser_download_url: String,
 }
 
 /// Result of a version check.
@@ -50,21 +41,6 @@ struct Asset {
 pub enum VersionStatus {
     UpToDate(String),
     UpdateAvailable { current: String, latest: String },
-}
-
-/// Fetch the latest release record once. The same JSON carries the
-/// tag for the version check and the asset URLs for the download —
-/// a second fetch could race a republished release.
-fn fetch_latest_release() -> Result<Release, UpdateError> {
-    let resp = api_agent()
-        .get(GITHUB_API)
-        .header("User-Agent", "cogz-self-update")
-        .call()
-        .map_err(|e| UpdateError::Network(e.to_string()))?;
-
-    resp.into_body()
-        .read_json()
-        .map_err(|e| UpdateError::Network(e.to_string()))
 }
 
 /// Check the latest release version from GitHub.
@@ -111,79 +87,6 @@ fn semver_triple(v: &str) -> Option<(u64, u64, u64)> {
     Some((maj, min, pat))
 }
 
-/// Detect the current platform's asset name.
-/// Returns None for unsupported platforms — the caller should fail
-/// with a clear error rather than downloading a wrong-arch binary.
-fn platform_asset_name() -> Option<&'static str> {
-    let arch = std::env::consts::ARCH;
-    let os = std::env::consts::OS;
-    match (os, arch) {
-        ("linux", "x86_64") => Some("cogz-x86_64-unknown-linux-gnu"),
-        ("linux", "aarch64") => Some("cogz-aarch64-unknown-linux-gnu"),
-        ("macos", "aarch64") => Some("cogz-aarch64-apple-darwin"),
-        ("windows", "x86_64") => Some("cogz-x86_64-pc-windows-msvc.exe"),
-        _ => None,
-    }
-}
-
-/// Find the download URL for the current platform's binary.
-fn find_asset_url(release: &Release) -> Option<&str> {
-    let target = platform_asset_name()?;
-    release
-        .assets
-        .iter()
-        .find(|a| a.name == target)
-        .map(|a| a.browser_download_url.as_str())
-}
-
-/// Find the checksum URL.
-fn find_checksum_url(release: &Release) -> Option<&str> {
-    release
-        .assets
-        .iter()
-        .find(|a| a.name == "SHA256SUMS")
-        .map(|a| a.browser_download_url.as_str())
-}
-
-/// Download a file to a temporary path.
-fn download_file(url: &str, dest: &Path) -> Result<(), UpdateError> {
-    let resp = download_agent()
-        .get(url)
-        .header("User-Agent", "cogz-self-update")
-        .call()
-        .map_err(|e| UpdateError::Network(e.to_string()))?;
-
-    let mut file = std::fs::File::create(dest)?;
-    let mut reader = resp.into_body().into_reader();
-    std::io::copy(&mut reader, &mut file)?;
-    file.sync_all()?;
-    Ok(())
-}
-
-/// Compute SHA-256 of a file.
-fn sha256_file(path: &Path) -> Result<String, UpdateError> {
-    use sha2::{Digest, Sha256};
-    let data = std::fs::read(path)?;
-    let mut hasher = Sha256::new();
-    hasher.update(&data);
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{:02x}", b))
-        .collect())
-}
-
-/// Parse a SHA256SUMS file and find the checksum for the target asset.
-fn find_checksum(sums_content: &str, asset_name: &str) -> Option<String> {
-    for line in sums_content.lines() {
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        if parts.len() == 2 && parts[1] == asset_name {
-            return Some(parts[0].to_string());
-        }
-    }
-    None
-}
-
 /// Get the path to the current binary.
 fn current_binary_path() -> Result<PathBuf, UpdateError> {
     std::env::current_exe().map_err(Into::into)
@@ -196,6 +99,29 @@ fn current_binary_path() -> Result<PathBuf, UpdateError> {
 /// 3. Verify checksum
 /// 4. Atomically replace the current binary
 pub fn run_update() -> Result<String, UpdateError> {
+    // Self-update replaces current_exe in place. Under the npm shim
+    // that path is inside the npm cache — overwriting it would corrupt
+    // the package contents and silently desync the binary from the
+    // pinned spec in generated agent config.
+    if let Ok(pinspec) = std::env::var("COGZ_NPM_PINSPEC")
+        && !pinspec.is_empty()
+    {
+        // pinspec is `@balaianu/cogz@<version>` — strip the version for
+        // the upgrade hint. The leading @ of the scope means rsplit.
+        let base = pinspec.rsplit_once('@').map(|(b, _)| b).unwrap_or(&pinspec);
+        return Err(UpdateError::NpmShimManaged {
+            hint: format!(
+                "self-update is not available when running through npm — \
+                 the binary lives in the npm cache. Upgrade by pinning a \
+                 newer release: `npx {base}@latest --version` (then re-run \
+                 `npx {base}@latest configure …` to refresh generated agent \
+                 config), or install the native binary, which self-updates \
+                 in place:\n\
+                 curl -fsSL https://raw.githubusercontent.com/balaianu/CogZ/master/install.sh | bash"
+            ),
+        });
+    }
+
     // A previous Windows update may have left the moved-aside binary
     // beside the exe — the running image can be renamed but not
     // deleted, so cleanup happens on the next run.
@@ -330,40 +256,6 @@ pub fn run_update() -> Result<String, UpdateError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn find_checksum_matches_correct_asset() {
-        let sums =
-            "abc123  cogz-x86_64-unknown-linux-gnu\ndef456  cogz-aarch64-unknown-linux-gnu\n";
-        assert_eq!(
-            find_checksum(sums, "cogz-x86_64-unknown-linux-gnu"),
-            Some("abc123".to_string())
-        );
-        assert_eq!(
-            find_checksum(sums, "cogz-aarch64-unknown-linux-gnu"),
-            Some("def456".to_string())
-        );
-    }
-
-    #[test]
-    fn find_checksum_returns_none_for_missing_asset() {
-        let sums = "abc123  cogz-x86_64-unknown-linux-gnu\n";
-        assert_eq!(find_checksum(sums, "cogz-windows-x86_64.exe"), None);
-    }
-
-    #[test]
-    fn find_checksum_handles_empty_file() {
-        assert_eq!(find_checksum("", "any-asset"), None);
-    }
-
-    #[test]
-    fn find_checksum_handles_malformed_lines() {
-        let sums = "not-a-valid-line\nabc123  cogz-x86_64-unknown-linux-gnu\n";
-        assert_eq!(
-            find_checksum(sums, "cogz-x86_64-unknown-linux-gnu"),
-            Some("abc123".to_string())
-        );
-    }
 
     #[test]
     fn semver_triple_parses_release_shapes() {
