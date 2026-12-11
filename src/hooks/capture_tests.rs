@@ -63,7 +63,7 @@ fn payload_extracts_hook_event_name() {
 }
 
 #[test]
-fn record_only_runs_lifecycle_but_emits_nothing() {
+fn record_only_records_the_event_without_delivering_a_pack() {
     let dir = tempfile::tempdir().unwrap();
     let cogz_dir = dir.path().join(".cogz");
     std::fs::create_dir_all(&cogz_dir).unwrap();
@@ -89,13 +89,29 @@ fn record_only_runs_lifecycle_but_emits_nothing() {
         record_only,
     };
 
+    let counts = || -> (i64, i64, i64) {
+        let storage = Storage::open(&db_path, 384).unwrap();
+        let conn = storage.conn();
+        let q = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        (
+            q("SELECT COUNT(*) FROM events"),
+            q("SELECT COUNT(*) FROM deliveries"),
+            q("SELECT COUNT(*) FROM deliveries WHERE closed = 0"),
+        )
+    };
+
     // A young corpus nudges — without suppression there is an
     // emission to suppress.
     let plain = run_capture_event(&input(false)).unwrap();
     assert!(!plain.emission.is_empty());
+    let (events, deliveries, open) = counts();
+    assert_eq!((deliveries, open), (1, 1));
 
+    // Record-only: the event lands, but the open delivery stays open
+    // and no pack the agent never saw is logged as delivered.
     let suppressed = run_capture_event(&input(true)).unwrap();
     assert_eq!(suppressed.emission, "");
+    assert_eq!(counts(), (events + 1, deliveries, open));
 }
 
 #[test]

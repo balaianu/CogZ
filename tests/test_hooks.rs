@@ -69,6 +69,7 @@ fn session_start_records_event_and_returns_cold_start_pack() {
             tool_name: None,
             tool_result: None,
             file_path: None,
+            record_only: false,
         },
     )
     .unwrap();
@@ -107,6 +108,7 @@ fn session_start_nudges_ingestion_on_young_corpus() {
                 tool_name: None,
                 tool_result: None,
                 file_path: None,
+                record_only: false,
             },
         )
         .unwrap()
@@ -161,6 +163,7 @@ fn prompt_submit_records_event_and_returns_task_pack() {
             tool_name: None,
             tool_result: None,
             file_path: None,
+            record_only: false,
         },
     )
     .unwrap();
@@ -206,6 +209,7 @@ fn pre_tool_use_records_event_only() {
             tool_name: Some("edit_file"),
             tool_result: None,
             file_path: None,
+            record_only: false,
         },
     )
     .unwrap();
@@ -244,6 +248,7 @@ fn post_tool_use_records_event_but_not_observation() {
             tool_name: Some("run_tests"),
             tool_result: Some("329 passed, 0 failed"),
             file_path: None,
+            record_only: false,
         },
     )
     .unwrap();
@@ -300,6 +305,7 @@ fn stored_tool_result_is_redacted_and_capped() {
             tool_name: Some("exec"),
             tool_result: Some(&body),
             file_path: None,
+            record_only: false,
         },
     )
     .unwrap();
@@ -334,6 +340,7 @@ fn post_tool_use_without_tool_result_records_event_only() {
             tool_name: Some("edit_file"),
             tool_result: None,
             file_path: None,
+            record_only: false,
         },
     )
     .unwrap();
@@ -370,6 +377,7 @@ fn file_save_backslash_cogz_path_dispatches_to_sync() {
             tool_name: None,
             tool_result: None,
             file_path: Some(".cogz\\knowledge\\test\\win.md"),
+            record_only: false,
         },
     )
     .unwrap();
@@ -430,6 +438,7 @@ fn file_save_for_cogz_file_triggers_sync_not_reindex() {
             tool_name: None,
             tool_result: None,
             file_path: Some(".cogz/knowledge/test.md"),
+            record_only: false,
         },
     )
     .unwrap();
@@ -470,6 +479,7 @@ fn file_save_without_path_records_event_only() {
             tool_name: None,
             tool_result: None,
             file_path: None,
+            record_only: false,
         },
     )
     .unwrap();
@@ -501,6 +511,7 @@ fn session_end_records_event_and_runs_consolidation() {
             tool_name: None,
             tool_result: None,
             file_path: None,
+            record_only: false,
         },
     )
     .unwrap();
@@ -573,6 +584,7 @@ fn usage_tracking_delivers_hits_and_misses() {
         tool_name: None,
         tool_result: None,
         file_path: None,
+        record_only: false,
     })
     .context_pack
     .expect("pack");
@@ -588,6 +600,7 @@ fn usage_tracking_delivers_hits_and_misses() {
         tool_name: Some("read_file"),
         tool_result: Some("ok"),
         file_path: Some(abs_path.to_str().unwrap()),
+        record_only: false,
     });
 
     {
@@ -609,6 +622,7 @@ fn usage_tracking_delivers_hits_and_misses() {
         tool_name: None,
         tool_result: None,
         file_path: None,
+        record_only: false,
     });
 
     {
@@ -625,6 +639,7 @@ fn usage_tracking_delivers_hits_and_misses() {
         tool_name: None,
         tool_result: None,
         file_path: None,
+        record_only: false,
     });
     let conn = storage.conn();
     let open: i64 = conn
@@ -665,6 +680,7 @@ fn file_save_marks_delivered_entity_hit() {
         tool_name: None,
         tool_result: None,
         file_path: None,
+        record_only: false,
     })
     .context_pack
     .expect("pack");
@@ -679,6 +695,7 @@ fn file_save_marks_delivered_entity_hit() {
         tool_name: None,
         tool_result: None,
         file_path: Some(abs_path.to_str().unwrap()),
+        record_only: false,
     });
 
     let conn = storage.conn();
@@ -720,6 +737,7 @@ fn prompt_submit_resolves_hits_before_boundary() {
         tool_name: None,
         tool_result: None,
         file_path: None,
+        record_only: false,
     })
     .context_pack
     .expect("pack");
@@ -734,6 +752,7 @@ fn prompt_submit_resolves_hits_before_boundary() {
         tool_name: None,
         tool_result: None,
         file_path: None,
+        record_only: false,
     });
 
     let conn = storage.conn();
@@ -771,6 +790,7 @@ fn fire_file_save(
             tool_name: None,
             tool_result: None,
             file_path: Some(rel_path),
+            record_only: false,
         },
     )
     .unwrap()

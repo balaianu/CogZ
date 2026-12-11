@@ -216,6 +216,7 @@ pub fn run_capture_event(input: &CaptureInput) -> Result<CaptureResult, CaptureE
         tool_name,
         tool_result,
         file_path,
+        record_only: input.record_only,
     };
 
     let output = handle_lifecycle_event(
@@ -230,10 +231,10 @@ pub fn run_capture_event(input: &CaptureInput) -> Result<CaptureResult, CaptureE
 
     // Compose stdout text in the requested format — the caller
     // prints it, so the library stays pure for MCP and tests. A
-    // record-only call still runs the lifecycle (event record,
-    // consolidation, reindex) but emits nothing: compact firings
-    // whose native event cannot inject context would otherwise push
-    // an output shape the consumer's schema rejects.
+    // record-only call records the event but assembles no pack and
+    // emits nothing: compact firings whose native event cannot inject
+    // context would otherwise push an output shape the consumer's
+    // schema rejects.
     let emission = if input.record_only {
         String::new()
     } else if input.hook_json {

@@ -105,6 +105,7 @@ pub async fn capture_event(
             tool_name: tool_name.as_deref(),
             tool_result: tool_result.as_deref(),
             file_path: file_path.as_deref(),
+            record_only: false,
         };
         handle_lifecycle_event(
             &storage,

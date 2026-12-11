@@ -13,6 +13,7 @@ pub mod format;
 pub mod handlers;
 pub mod lifecycle;
 pub mod nudge;
+mod pack_record;
 pub mod reindex;
 
 pub use capture::{CaptureError, CaptureInput, CaptureResult, run_capture_event};
