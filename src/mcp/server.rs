@@ -15,13 +15,14 @@ use rmcp::{
 
 use crate::embed::{ModelType, OnnxEmbeddingModel, OnnxNliModel};
 use crate::mcp::errors::{mcp_internal_error, mcp_invalid_parameter};
-use crate::mcp::repo_cache::{RepoCache, RepoState, make_repo_state, open_repo};
+use crate::mcp::repo_cache::{RepoCache, RepoState, make_repo_state};
+use crate::mcp::repo_open::{ModelSpec, open_repo};
 
 /// Cache key for embedding models: (model_id, dimension, model_type).
-type EmbeddingModelKey = (String, usize, ModelType);
+type EmbeddingModelKey = (String, usize, ModelType, bool);
 
 /// Cache key for NLI models: model_id only (no dimension or type).
-type NliModelKey = String;
+type NliModelKey = (String, bool);
 
 /// The MCP server. Holds a cache of repo states and a cache of model
 /// instances shared across repos. Every tool call must specify which
@@ -81,33 +82,43 @@ impl CogzServer {
             .canonicalize()
             .unwrap_or_else(|_| cogz_dir.parent().unwrap_or(&cogz_dir).to_path_buf());
 
-        let query_model = Arc::new(OnnxEmbeddingModel::with_resource_config(
-            ModelType::Knowledge,
-            models_dir,
-            config.embedding.dimension,
-            &config.embedding.knowledge_model,
-            config.embedding.model_idle_ttl,
-            config.embedding.model_min_free_mb,
-        ));
-        let code_model = Arc::new(OnnxEmbeddingModel::with_resource_config(
-            ModelType::Code,
-            models_dir,
-            config.embedding.dimension,
-            &config.embedding.code_model,
-            config.embedding.model_idle_ttl,
-            config.embedding.model_min_free_mb,
-        ));
-        let nli_model = Arc::new(OnnxNliModel::with_resource_config(
-            models_dir,
-            &config.embedding.nli_model,
-            config.embedding.model_idle_ttl,
-            config.embedding.model_min_free_mb,
-        ));
+        let query_model = Arc::new(
+            OnnxEmbeddingModel::configured(
+                ModelType::Knowledge,
+                models_dir,
+                config.embedding.dimension,
+                &config.embedding.knowledge_model,
+                config.embedding.model_idle_ttl,
+                config.embedding.model_min_free_mb,
+            )
+            .with_ort_download(config.embedding.auto_download),
+        );
+        let code_model = Arc::new(
+            OnnxEmbeddingModel::configured(
+                ModelType::Code,
+                models_dir,
+                config.embedding.dimension,
+                &config.embedding.code_model,
+                config.embedding.model_idle_ttl,
+                config.embedding.model_min_free_mb,
+            )
+            .with_ort_download(config.embedding.auto_download),
+        );
+        let nli_model = Arc::new(
+            OnnxNliModel::configured(
+                models_dir,
+                &config.embedding.nli_model,
+                config.embedding.model_idle_ttl,
+                config.embedding.model_min_free_mb,
+            )
+            .with_ort_download(config.embedding.auto_download),
+        );
 
         let knowledge_model_id = config.embedding.knowledge_model.clone();
         let code_model_id = config.embedding.code_model.clone();
         let nli_model_id = config.embedding.nli_model.clone();
         let dimension = config.embedding.dimension;
+        let download = config.embedding.auto_download;
 
         let state = make_repo_state(
             storage,
@@ -124,13 +135,21 @@ impl CogzServer {
 
         let mut embedding_models = HashMap::new();
         embedding_models.insert(
-            (knowledge_model_id, dimension, ModelType::Knowledge),
+            (
+                knowledge_model_id,
+                dimension,
+                ModelType::Knowledge,
+                download,
+            ),
             query_model,
         );
-        embedding_models.insert((code_model_id, dimension, ModelType::Code), code_model);
+        embedding_models.insert(
+            (code_model_id, dimension, ModelType::Code, download),
+            code_model,
+        );
 
         let mut nli_models = HashMap::new();
-        nli_models.insert(nli_model_id, nli_model);
+        nli_models.insert((nli_model_id, download), nli_model);
 
         Self {
             repo_cache: Arc::new(repo_cache),
@@ -181,8 +200,8 @@ impl CogzServer {
 
             match open_repo(
                 &canonical,
-                |mt, id, dim, ttl, mb| self.get_or_create_embedding_model(mt, id, dim, ttl, mb),
-                |id, ttl, mb| self.get_or_create_nli_model(id, ttl, mb),
+                |spec| self.get_or_create_embedding_model(spec),
+                |id, ttl, mb, dl| self.get_or_create_nli_model(id, ttl, mb, dl),
             ) {
                 Ok(state) => {
                     self.repo_cache.finish_open(canonical, state.clone());
@@ -198,16 +217,21 @@ impl CogzServer {
 
     /// Get a shared embedding model from the cache, or create and
     /// cache a new one. Two repos with the same model_id and dimension
-    /// share the same ONNX session.
+    /// share the same ONNX session, unless their ORT download policies
+    /// differ — the policy belongs to the instance that loads.
     fn get_or_create_embedding_model(
         &self,
-        model_type: ModelType,
-        model_id: &str,
-        dimension: usize,
-        idle_ttl: u64,
-        min_free_mb: u64,
+        spec: ModelSpec<'_>,
     ) -> Result<Arc<OnnxEmbeddingModel>, McpError> {
-        let key = (model_id.to_string(), dimension, model_type);
+        let ModelSpec {
+            model_type,
+            model_id,
+            dimension,
+            idle_ttl,
+            min_free_mb,
+            ort_download,
+        } = spec;
+        let key = (model_id.to_string(), dimension, model_type, ort_download);
 
         {
             let cache = self
@@ -219,14 +243,17 @@ impl CogzServer {
             }
         }
 
-        let model = Arc::new(OnnxEmbeddingModel::with_resource_config(
-            model_type,
-            &self.models_dir,
-            dimension,
-            model_id,
-            idle_ttl,
-            min_free_mb,
-        ));
+        let model = Arc::new(
+            OnnxEmbeddingModel::configured(
+                model_type,
+                &self.models_dir,
+                dimension,
+                model_id,
+                idle_ttl,
+                min_free_mb,
+            )
+            .with_ort_download(ort_download),
+        );
 
         let mut cache = self
             .embedding_models
@@ -246,26 +273,26 @@ impl CogzServer {
         model_id: &str,
         idle_ttl: u64,
         min_free_mb: u64,
+        ort_download: bool,
     ) -> Result<Arc<OnnxNliModel>, McpError> {
+        let key = (model_id.to_string(), ort_download);
         {
             let cache = self.nli_models.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(model) = cache.get(model_id) {
+            if let Some(model) = cache.get(&key) {
                 return Ok(model.clone());
             }
         }
 
-        let model = Arc::new(OnnxNliModel::with_resource_config(
-            &self.models_dir,
-            model_id,
-            idle_ttl,
-            min_free_mb,
-        ));
+        let model = Arc::new(
+            OnnxNliModel::configured(&self.models_dir, model_id, idle_ttl, min_free_mb)
+                .with_ort_download(ort_download),
+        );
 
         let mut cache = self.nli_models.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(existing) = cache.get(model_id) {
+        if let Some(existing) = cache.get(&key) {
             return Ok(existing.clone());
         }
-        cache.insert(model_id.to_string(), model.clone());
+        cache.insert(key, model.clone());
         Ok(model)
     }
 }

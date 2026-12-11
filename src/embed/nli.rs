@@ -73,6 +73,9 @@ pub struct OnnxNliModel {
     idle_tracker: super::resources::IdleTracker,
     min_free_mb: u64,
     label_map: Mutex<LabelMap>,
+    /// ORT download policy for this instance; `None` defers to the
+    /// process-wide policy.
+    ort_download: Option<bool>,
 }
 
 impl OnnxNliModel {
@@ -89,18 +92,28 @@ impl OnnxNliModel {
         idle_ttl_secs: u64,
         min_free_mb: u64,
     ) -> Self {
+        // `force_fts_only` leaves model_dir empty — try_load's fast
+        // path returns ModelUnavailable without touching ONNX.
+        if super::runtime::fts_only() {
+            return Self::unavailable();
+        }
+        Self::configured(models_base, model_id, idle_ttl_secs, min_free_mb)
+    }
+
+    /// `with_resource_config` without the process-wide FTS-only flag,
+    /// for callers that apply model settings per repo (the MCP server).
+    pub fn configured(
+        models_base: &std::path::Path,
+        model_id: &str,
+        idle_ttl_secs: u64,
+        min_free_mb: u64,
+    ) -> Self {
         let id = if model_id.is_empty() {
             DEFAULT_NLI_MODEL
         } else {
             model_id
         };
-        // `force_fts_only` leaves model_dir empty — try_load's fast
-        // path returns ModelUnavailable without touching ONNX.
-        let model_dir = if super::runtime::fts_only() {
-            PathBuf::new()
-        } else {
-            models_base.join(id)
-        };
+        let model_dir = models_base.join(id);
         Self {
             model_dir,
             session: Mutex::new(None),
@@ -109,7 +122,22 @@ impl OnnxNliModel {
             idle_tracker: super::resources::IdleTracker::new(idle_ttl_secs),
             min_free_mb,
             label_map: Mutex::new(LabelMap::DEFAULT),
+            ort_download: None,
         }
+    }
+
+    /// Create a model that never loads (FTS-only mode).
+    pub fn unavailable() -> Self {
+        let mut m = Self::configured(std::path::Path::new(""), "", 0, 0);
+        m.model_dir = PathBuf::new();
+        m
+    }
+
+    /// Set this instance's ORT download policy, overriding the
+    /// process-wide one.
+    pub fn with_ort_download(mut self, allowed: bool) -> Self {
+        self.ort_download = Some(allowed);
+        self
     }
 
     /// Drop the loaded model and tokenizer, freeing memory.
@@ -170,7 +198,7 @@ impl OnnxNliModel {
         }
 
         // Ensure the ONNX Runtime library is available.
-        if !super::runtime::ensure_ort() {
+        if !super::runtime::ensure_ort_policy(self.ort_download) {
             return Err(EmbeddingError::ModelUnavailable(
                 "ONNX Runtime library not available".to_string(),
             ));

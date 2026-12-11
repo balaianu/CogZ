@@ -86,3 +86,48 @@ pub(crate) const ORT_ARCHIVE_EXT: &str = "";
 pub(crate) const fn ort_download_supported() -> bool {
     !ORT_ASSET.is_empty()
 }
+
+/// System library paths to check for an existing ONNX Runtime install.
+/// Returns platform-appropriate candidate paths.
+pub(crate) fn system_lib_candidates() -> Vec<&'static str> {
+    let mut candidates = Vec::new();
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        candidates.extend_from_slice(&[
+            "/usr/lib/x86_64-linux-gnu/libonnxruntime.so",
+            "/usr/lib/x86_64-linux-gnu/libonnxruntime.so.1",
+            "/usr/lib/x86_64-linux-gnu/libonnxruntime.so.1.23",
+            "/usr/local/lib/libonnxruntime.so",
+            "/usr/lib/libonnxruntime.so",
+        ]);
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        candidates.extend_from_slice(&[
+            "/usr/lib/aarch64-linux-gnu/libonnxruntime.so",
+            "/usr/lib/aarch64-linux-gnu/libonnxruntime.so.1",
+            "/usr/local/lib/libonnxruntime.so",
+            "/usr/lib/libonnxruntime.so",
+        ]);
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        candidates.extend_from_slice(&[
+            "/opt/homebrew/lib/libonnxruntime.dylib",
+            "/usr/local/lib/libonnxruntime.dylib",
+        ]);
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        candidates.extend_from_slice(&[
+            "C:\\Program Files\\onnxruntime\\lib\\onnxruntime.dll",
+            "C:\\onnxruntime\\lib\\onnxruntime.dll",
+        ]);
+    }
+
+    candidates
+}

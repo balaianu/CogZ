@@ -9,6 +9,7 @@ pub mod errors;
 pub mod helpers;
 pub mod params;
 pub mod repo_cache;
+pub mod repo_open;
 pub mod responses;
 pub mod server;
 pub mod status;

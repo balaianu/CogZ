@@ -85,51 +85,6 @@ pub(crate) fn code_embeddings_enabled() -> bool {
 /// Static init guard — ensures `ort::init_from` is called exactly once.
 static ORT_INIT: OnceLock<bool> = OnceLock::new();
 
-/// System library paths to check for an existing ONNX Runtime install.
-/// Returns platform-appropriate candidate paths.
-fn system_lib_candidates() -> Vec<&'static str> {
-    let mut candidates = Vec::new();
-
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    {
-        candidates.extend_from_slice(&[
-            "/usr/lib/x86_64-linux-gnu/libonnxruntime.so",
-            "/usr/lib/x86_64-linux-gnu/libonnxruntime.so.1",
-            "/usr/lib/x86_64-linux-gnu/libonnxruntime.so.1.23",
-            "/usr/local/lib/libonnxruntime.so",
-            "/usr/lib/libonnxruntime.so",
-        ]);
-    }
-
-    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-    {
-        candidates.extend_from_slice(&[
-            "/usr/lib/aarch64-linux-gnu/libonnxruntime.so",
-            "/usr/lib/aarch64-linux-gnu/libonnxruntime.so.1",
-            "/usr/local/lib/libonnxruntime.so",
-            "/usr/lib/libonnxruntime.so",
-        ]);
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        candidates.extend_from_slice(&[
-            "/opt/homebrew/lib/libonnxruntime.dylib",
-            "/usr/local/lib/libonnxruntime.dylib",
-        ]);
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        candidates.extend_from_slice(&[
-            "C:\\Program Files\\onnxruntime\\lib\\onnxruntime.dll",
-            "C:\\onnxruntime\\lib\\onnxruntime.dll",
-        ]);
-    }
-
-    candidates
-}
-
 /// Try to find an existing ONNX Runtime library. Checks:
 /// 1. `ORT_DYLIB_PATH` env var (user override)
 /// 2. cogz's lib dir (previously downloaded)
@@ -321,14 +276,36 @@ fn download_ort() -> Result<PathBuf, std::io::Error> {
 /// If the library cannot be found or downloaded, returns false — the
 /// caller should operate in FTS-only mode.
 pub fn ensure_ort() -> bool {
+    ensure_ort_with(ort_download_permitted())
+}
+
+/// `ensure_ort` under an optional per-instance download policy.
+pub(crate) fn ensure_ort_policy(allow_download: Option<bool>) -> bool {
+    allow_download.map_or_else(ensure_ort, ensure_ort_with)
+}
+
+/// `ensure_ort` with an explicit download policy, for callers (the MCP
+/// server) whose policy is per repo rather than per process.
+pub(crate) fn ensure_ort_with(allow_download: bool) -> bool {
+    if let Some(initialized) = ORT_INIT.get() {
+        return *initialized;
+    }
+    // A forbidden download is not cached: a later caller whose policy
+    // permits it must still be able to install the runtime.
+    if !allow_download && find_existing_lib().is_none() {
+        static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            warn!("ONNX Runtime not installed and auto-download is disabled");
+            warn!("system will operate in FTS-only mode");
+        }
+        return false;
+    }
     *ORT_INIT.get_or_init(|| {
-        // Try to find an existing library first.
         let lib_path = match find_existing_lib() {
             Some(path) => path,
             None => {
-                if !ort_download_permitted() {
+                if !allow_download {
                     warn!("ONNX Runtime not installed and auto-download is disabled");
-                    warn!("system will operate in FTS-only mode");
                     return false;
                 }
                 // Try to download it.

@@ -19,14 +19,15 @@ fn find_existing_lib_returns_none_when_nothing_installed() {
 }
 
 #[test]
-fn ort_download_gate_respects_flag() {
-    // ensure_ort's OnceLock caches its first outcome process-wide, so
-    // the download gate can't be exercised through it in-process —
-    // this covers the flag mechanism the gate reads.
-    set_ort_download_allowed(false);
-    assert!(!ort_download_permitted());
-    set_ort_download_allowed(true);
-    assert!(ort_download_permitted());
+fn forbidden_download_is_not_cached_for_later_callers() {
+    // With no runtime installed, a caller that forbids the download
+    // must not pin the process-wide init to "unavailable": the MCP
+    // server serves repos whose policies differ.
+    if find_existing_lib().is_some() || ORT_INIT.get().is_some() {
+        return;
+    }
+    assert!(!ensure_ort_with(false));
+    assert!(ORT_INIT.get().is_none());
 }
 
 #[test]

@@ -31,6 +31,9 @@ pub struct OnnxEmbeddingModel {
     has_token_type_ids: Mutex<bool>,
     idle_tracker: super::resources::IdleTracker,
     min_free_mb: u64,
+    /// ORT download policy for this instance; `None` defers to the
+    /// process-wide policy.
+    ort_download: Option<bool>,
 }
 
 impl OnnxEmbeddingModel {
@@ -40,19 +43,7 @@ impl OnnxEmbeddingModel {
     /// Uses the hardcoded model ID for `model_type` to locate the
     /// model directory under `models_base`.
     pub fn new(model_type: ModelType, models_base: &std::path::Path, dimension: usize) -> Self {
-        let model_id = model_type.default_model_id().to_string();
-        Self {
-            model_type,
-            model_dir: model_type.model_dir(models_base),
-            model_id,
-            dimension,
-            session: Mutex::new(None),
-            tokenizer: Mutex::new(None),
-            available: Mutex::new(false),
-            has_token_type_ids: Mutex::new(true),
-            idle_tracker: super::resources::IdleTracker::new(0),
-            min_free_mb: 0,
-        }
+        Self::configured(model_type, models_base, dimension, "", 0, 0)
     }
 
     /// Create a model that will never load — `is_available()` always
@@ -70,7 +61,22 @@ impl OnnxEmbeddingModel {
             has_token_type_ids: Mutex::new(true),
             idle_tracker: super::resources::IdleTracker::new(0),
             min_free_mb: 0,
+            ort_download: None,
         }
+    }
+
+    /// Create a never-loading model of `model_type`.
+    pub fn unavailable_for(model_type: ModelType) -> Self {
+        let mut m = Self::unavailable();
+        m.model_type = model_type;
+        m
+    }
+
+    /// Set this instance's ORT download policy, overriding the
+    /// process-wide one.
+    pub fn with_ort_download(mut self, allowed: bool) -> Self {
+        self.ort_download = Some(allowed);
+        self
     }
 
     /// Create a new ONNX embedding model with a config-specified model ID.
@@ -104,10 +110,28 @@ impl OnnxEmbeddingModel {
         if super::runtime::fts_only()
             || (model_type == ModelType::Code && !super::runtime::code_embeddings_enabled())
         {
-            let mut m = Self::unavailable();
-            m.model_type = model_type;
-            return m;
+            return Self::unavailable_for(model_type);
         }
+        Self::configured(
+            model_type,
+            models_base,
+            dimension,
+            model_id,
+            idle_ttl_secs,
+            min_free_mb,
+        )
+    }
+
+    /// `with_resource_config` without the process-wide model flags, for
+    /// callers that apply model settings per repo (the MCP server).
+    pub fn configured(
+        model_type: ModelType,
+        models_base: &std::path::Path,
+        dimension: usize,
+        model_id: &str,
+        idle_ttl_secs: u64,
+        min_free_mb: u64,
+    ) -> Self {
         let (model_dir, resolved_id) = if model_id.is_empty() {
             (
                 model_type.model_dir(models_base),
@@ -127,6 +151,7 @@ impl OnnxEmbeddingModel {
             has_token_type_ids: Mutex::new(true),
             idle_tracker: super::resources::IdleTracker::new(idle_ttl_secs),
             min_free_mb,
+            ort_download: None,
         }
     }
 
@@ -169,7 +194,7 @@ impl OnnxEmbeddingModel {
         // Ensure the ONNX Runtime library is available and initialized.
         // This discovers or downloads the ORT shared library and calls
         // ort::init_from() to point ort to it.
-        if !super::runtime::ensure_ort() {
+        if !super::runtime::ensure_ort_policy(self.ort_download) {
             return Err(EmbeddingError::ModelUnavailable(
                 "ONNX Runtime library not available".to_string(),
             ));
