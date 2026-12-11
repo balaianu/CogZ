@@ -77,7 +77,7 @@ cogz doctor --purge-telemetry            # dry-run: row counts
 cogz doctor --purge-telemetry --confirm  # deletes all three tables
 ```
 
-`entity_access` (aggregate counters powering cold-start ranking) is kept — it holds no free text. Purging telemetry does not touch entities, files, or the graph.
+`entity_access` (aggregate counters powering cold-start ranking) is kept — it holds no free text. Purging telemetry does not touch entities, files, or the graph. A confirmed purge zeroes the freed pages, truncates the WAL, and runs `VACUUM`, so the deleted text is not recoverable from the database file; on a large database the `VACUUM` takes a while and briefly needs free disk space equal to the database size.
 
 ## CLI usage
 

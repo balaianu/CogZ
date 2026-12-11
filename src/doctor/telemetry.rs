@@ -39,10 +39,18 @@ pub fn purge_telemetry(
         entity_usage: count("entity_usage"),
     };
     if confirm {
+        // A plain DELETE leaves prompt and tool text in free pages and
+        // the WAL. secure_delete zeroes freed content, the checkpoint
+        // empties the WAL, and VACUUM rewrites the file without the
+        // freed pages.
         conn.execute_batch(
-            "DELETE FROM entity_usage;
+            "PRAGMA secure_delete = ON;
+             DELETE FROM entity_usage;
              DELETE FROM deliveries;
-             DELETE FROM events;",
+             DELETE FROM events;
+             PRAGMA wal_checkpoint(TRUNCATE);
+             VACUUM;
+             PRAGMA secure_delete = OFF;",
         )?;
     }
     Ok(report)
@@ -91,5 +99,28 @@ mod tests {
             (after.events, after.deliveries, after.entity_usage),
             (0, 0, 0)
         );
+    }
+
+    #[test]
+    fn confirmed_purge_leaves_no_payload_text_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("cogz.db");
+        let marker = "PURGE-MARKER-7f3a9c";
+        {
+            let storage = Storage::open(&db, 768).unwrap();
+            {
+                let conn = storage.conn();
+                let payload = serde_json::json!({ "prompt": marker.repeat(50) });
+                for _ in 0..20 {
+                    record_event(&conn, EventType::PromptSubmit, None, &payload).unwrap();
+                }
+            }
+            purge_telemetry(&storage, true).unwrap();
+        }
+        for entry in std::fs::read_dir(dir.path()).unwrap().flatten() {
+            let bytes = std::fs::read(entry.path()).unwrap();
+            let found = bytes.windows(marker.len()).any(|w| w == marker.as_bytes());
+            assert!(!found, "payload text survives in {:?}", entry.path());
+        }
     }
 }

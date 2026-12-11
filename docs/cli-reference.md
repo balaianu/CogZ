@@ -259,13 +259,14 @@ Remove broken cache files (`.incomplete` files >1h old, empty `refs/main`). Safe
 Health check — DB integrity, model availability, policy violations.
 
 ```
-cogz doctor [--repo <path>] [--prune-observations] [--confirm] [--verify <mode>]
+cogz doctor [--repo <path>] [--prune-observations] [--purge-telemetry] [--confirm] [--verify <mode>]
 ```
 
 **Flags:**
 - `--repo <path>` — repository root (default: `.`)
 - `--prune-observations` — report prunable observations (dry-run)
-- `--confirm` — confirm pruning (deletes content, creates tombstones). Only prunes `rejected` and `superseded` observations older than `retention.observation_prune_after_days`.
+- `--purge-telemetry` — report telemetry row counts (dry-run); see [Hooks](integration/hooks.md) for what is kept.
+- `--confirm` — apply `--prune-observations` (deletes content, creates tombstones; only `rejected` and `superseded` observations older than `retention.observation_prune_after_days`) and/or `--purge-telemetry`. Passing both flags runs both.
 - `--verify <mode>` — run batch verification after the checks (`drifted`, `stale`, `unverified`, or `all`); same engine and output as `cogz verify --<mode>`.
 
 **Checks performed:**

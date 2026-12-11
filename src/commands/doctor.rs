@@ -18,12 +18,14 @@ pub fn run_doctor(
     let (config, db_path) = load_config(repo)?;
     let cogz_dir = repo.join(".cogz");
 
-    if prune_observations {
-        return run_prune_report(&db_path, &config, &cogz_dir, confirm);
-    }
-
-    if purge_telemetry {
-        return run_purge_telemetry_report(&db_path, &config, confirm);
+    if prune_observations || purge_telemetry {
+        if prune_observations {
+            run_prune_report(&db_path, &config, &cogz_dir, confirm)?;
+        }
+        if purge_telemetry {
+            run_purge_telemetry_report(&db_path, &config, confirm)?;
+        }
+        return Ok(());
     }
 
     if !db_path.exists() {
