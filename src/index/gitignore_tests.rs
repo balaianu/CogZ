@@ -259,7 +259,7 @@ fn test_file_detection_js_ts() {
     assert!(is_test_file("comp.test.tsx"));
     assert!(is_test_file("comp.spec.jsx"));
     assert!(is_test_file("src/__tests__/utils.test.js"));
-    assert!(is_test_file("app.mjs.test.js") || true, "edge case");
+    assert!(is_test_file("app.mjs.test.js"));
 
     // Negative: files with "test" but not test files
     assert!(
