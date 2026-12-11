@@ -10,6 +10,7 @@ pub mod edges;
 pub mod embeddings;
 pub mod events;
 pub mod graph;
+pub mod graph_orphans;
 pub mod graph_queries;
 pub mod mining;
 pub mod mining_signals;

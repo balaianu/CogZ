@@ -189,7 +189,7 @@ Targeted structural queries over the code graph — the cheap pull surface behin
 
 ### `get_callers`
 
-Find entities that call a function or method — direct incoming `calls` edges.
+Find active entities that call a function or method — direct incoming `calls` edges. Stale entities left by moved or deleted code are excluded.
 
 **Parameters:**
 | Name | Type | Required | Description |
@@ -202,7 +202,7 @@ Find entities that call a function or method — direct incoming `calls` edges.
 
 ### `get_impact`
 
-Transitive dependents of an entity — what breaks or needs updating when it changes. Follows incoming `calls`/`imports`/`extends`/`contains` edges up to `max_depth` hops (default 2, capped at 4). Also lists `referenced_by`: knowledge entities that reference the entity and may go stale when it changes.
+Transitive dependents of an entity — what breaks or needs updating when it changes. Follows incoming `calls`/`imports`/`extends` edges between active entities up to `max_depth` hops (default 2, capped at 4), nearest dependents first. Also lists `referenced_by`: knowledge entities that reference the entity and may go stale when it changes.
 
 **Parameters:**
 | Name | Type | Required | Description |
@@ -210,13 +210,13 @@ Transitive dependents of an entity — what breaks or needs updating when it cha
 | `repo` | string | yes | Absolute path to project root |
 | `entity_id` | string | yes | Entity UUID |
 | `max_depth` | integer | no | Traversal depth (default 2, max 4) |
-| `limit` | integer | no | Max entities per depth (default 50) |
+| `limit` | integer | no | Max impacted entities in total, filled nearest depth first (default 50) |
 
 **Returns:** JSON with `entity_id`, `impacted` (entities with `depth`), `referenced_by` (knowledge entities), `count`.
 
 ### `find_orphans`
 
-Code entities with no incoming structural dependency edges — dead-code candidates. Test code is excluded; entry points like `main()` surface by design.
+Code entities with no incoming structural dependency edges from active entities — dead-code candidates. Test code is excluded; entry points like `main()` surface by design.
 
 **Parameters:**
 | Name | Type | Required | Description |

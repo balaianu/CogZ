@@ -15,7 +15,6 @@
 771 src/search/hybrid.rs
 632 src/search/hybrid_tests.rs
 466 src/search/rank.rs
-440 src/storage/graph_queries.rs
 440 src/storage/mining_signals.rs
 402 src/storage/mining_tests.rs
 702 src/storage/schema.rs
