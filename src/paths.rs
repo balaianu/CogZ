@@ -8,8 +8,11 @@ use std::path::PathBuf;
 pub fn data_dir() -> Option<PathBuf> {
     #[cfg(unix)]
     {
-        if let Ok(home) = std::env::var("HOME") {
-            return Some(PathBuf::from(home).join(".local/share/cogz"));
+        // home_dir() reads HOME, then falls back to the passwd entry, so
+        // hooks and services started with an empty environment still
+        // resolve the account's own directory.
+        if let Some(home) = std::env::home_dir().filter(|h| !h.as_os_str().is_empty()) {
+            return Some(home.join(".local/share/cogz"));
         }
     }
     #[cfg(windows)]
