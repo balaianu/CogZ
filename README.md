@@ -123,6 +123,14 @@ cogz init
 cogz index
 ```
 
+**Any platform with node.js (npm / npx):**
+```bash
+# No install step — npx fetches the correct prebuilt binary for your platform
+cd ~/your-project
+npx @balaianu/cogz init --configure auto
+npx @balaianu/cogz index
+```
+
 See [Getting Started](docs/getting-started.md) for the mental model and a complete walkthrough.
 
 ## MCP integration
@@ -143,6 +151,31 @@ CogZ runs as a stateless MCP server over stdio. Every tool call specifies which 
 The server exposes 15 tools: `create_entity`, `update_knowledge`, `verify_knowledge`, `reject_entity`, `query_entities`, `search`, `get_context`, `get_status`, `list_entities`, `consolidate`, `capture_event`, `get_callers`, `get_impact`, `find_orphans`, `suggest_observations`.
 
 See [MCP Tools](docs/integration/mcp-tools.md) for full parameter reference and example responses. See [Agent Setup](docs/integration/agent-setup.md) for per-agent config files, hook formats, and verified capability notes for all six supported agents — or just run `cogz configure auto`.
+
+### Running the MCP server in Docker
+
+Docker is an isolation option for the MCP server, not the normal install path — the binary, npm, and native installer paths above are simpler and also cover lifecycle hooks (which must run on the host, beside your agent). If you do want the container:
+
+```json
+{
+  "mcpServers": {
+    "cogz": {
+      "command": "docker",
+      "args": [
+        "run", "--rm", "-i",
+        "-v", "/home/you/proj:/home/you/proj",
+        "-v", "cogz-models:/home/cogz/.local/share/cogz/models",
+        "ghcr.io/balaianu/cogz:latest"
+      ]
+    }
+  }
+}
+```
+
+Two non-obvious requirements, both consequences of CogZ being path-sensitive:
+
+1. **Repos must be mounted at their exact host path.** Tool calls pass absolute host paths as `repo` — inside the container those paths must resolve identically, so `-v /home/you/proj:/home/you/proj`, never `-v $(pwd):/repo`. Mount every repo you intend to query.
+2. **The model cache needs a volume** (`cogz-models` above), or every `--rm` run re-downloads the ONNX models — or silently degrades to FTS-only if downloads are disabled.
 
 ## Hook integration
 
