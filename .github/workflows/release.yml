@@ -247,19 +247,35 @@ jobs:
 
       # Platform packages first: the main package's optionalDependencies
       # must resolve the moment it becomes visible on the registry.
+      # Skip-if-exists keeps release re-runs viable: a job retried
+      # after partial success must not die republishing versions that
+      # already made it. npm treats republish as a hard error.
       - name: Publish platform packages
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           for p in npm/platforms/*/; do
-            echo "publishing $p"
-            npm publish --access public --provenance "$p"
+            name=$(node -p "require('./$p/package.json').name")
+            ver=$(node -p "require('./$p/package.json').version")
+            if npm view "${name}@${ver}" version >/dev/null 2>&1; then
+              echo "${name}@${ver} already published — skipping"
+            else
+              echo "publishing ${name}@${ver}"
+              npm publish --access public --provenance "$p"
+            fi
           done
 
       - name: Publish main package
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish --access public --provenance ./npm
+        run: |
+          name=$(node -p "require('./npm/package.json').name")
+          ver=$(node -p "require('./npm/package.json').version")
+          if npm view "${name}@${ver}" version >/dev/null 2>&1; then
+            echo "${name}@${ver} already published — skipping"
+          else
+            npm publish --access public --provenance ./npm
+          fi
 
       # End-to-end proof, not just upload success: consume the exact
       # pinned spec a directory-generated config would use. Registry

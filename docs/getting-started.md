@@ -57,7 +57,15 @@ curl -fsSL https://raw.githubusercontent.com/balaianu/CogZ/master/install.sh | b
 irm https://raw.githubusercontent.com/balaianu/CogZ/master/install.ps1 | iex
 ```
 
-This installs the `cogz` binary to `~/.local/bin/cogz` (or `~/.local/bin/cogz.exe` on Windows) and creates the model cache directory at `~/.local/share/cogz/models/`.
+The installers place the `cogz` binary at `~/.local/bin/cogz` (or `~/.local/bin/cogz.exe` on Windows) and create the model cache directory at `~/.local/share/cogz/models/`.
+
+**Or skip installation entirely (any platform with node.js):**
+
+```bash
+npx @balaianu/cogz --version
+```
+
+The npm package is a thin launcher that fetches the correct prebuilt binary for your platform — no install step, no postinstall scripts. Every `cogz` command in this walkthrough also works as `npx @balaianu/cogz …`. Note the npm launcher adds node startup time to every invocation; for hook-heavy setups the native binary is the better path, since hooks fire on every agent lifecycle event.
 
 Verify:
 ```bash
