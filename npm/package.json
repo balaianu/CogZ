@@ -1,0 +1,40 @@
+{
+  "name": "@balaianu/cogz",
+  "version": "0.0.0",
+  "description": "Local-first engineering cognition for AI coding agents — persistent memory over your codebase. Binary launcher; installs the correct prebuilt binary for your platform.",
+  "license": "MIT",
+  "homepage": "https://github.com/balaianu/CogZ",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/balaianu/CogZ.git",
+    "directory": "npm"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "ai-agents",
+    "memory",
+    "codebase-index",
+    "coding-agent",
+    "claude-code",
+    "devin",
+    "cursor",
+    "copilot"
+  ],
+  "bin": {
+    "cogz": "bin/cogz.js"
+  },
+  "files": [
+    "bin",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=14"
+  },
+  "optionalDependencies": {
+    "@balaianu/cogz-darwin-arm64": "0.0.0",
+    "@balaianu/cogz-linux-arm64": "0.0.0",
+    "@balaianu/cogz-linux-x64": "0.0.0",
+    "@balaianu/cogz-win32-x64": "0.0.0"
+  }
+}

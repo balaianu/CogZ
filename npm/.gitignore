@@ -1,0 +1,4 @@
+# Release binaries are staged here by assemble.sh during CI publish —
+# never commit them.
+platforms/*/bin/
+*.tgz
