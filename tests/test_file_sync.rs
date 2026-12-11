@@ -1012,3 +1012,49 @@ fn sync_incremental_skips_reference_resync_for_unrelated_files() {
         "skipped non-referrer must not get a reference re-sync"
     );
 }
+
+#[test]
+fn changing_a_files_id_in_place_retires_the_old_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let cogz = dir.path().join(".cogz");
+    let old_id = "11111111-1111-4111-8111-111111111111";
+    let new_id = "22222222-2222-4222-8222-222222222222";
+    let rel = "knowledge/general/note.md";
+    let storage = setup_storage();
+    let status = |id: &str| -> String {
+        storage::crud::get_entity(&storage.conn(), id)
+            .unwrap()
+            .status
+    };
+
+    write_file(&cogz, rel, &knowledge_file(old_id, "Note", "general", "v1"));
+    sync_all(&storage, &cogz);
+    assert_eq!(status(old_id), "active");
+
+    // Both the full scan and the file_save path must retire the row the
+    // file no longer backs; otherwise two active rows share one path.
+    for single in [false, true] {
+        let (keep, drop) = if single {
+            (old_id, new_id)
+        } else {
+            (new_id, old_id)
+        };
+        write_file(&cogz, rel, &knowledge_file(keep, "Note", "general", "v2"));
+        if single {
+            sync_single_file(&storage, &cogz, rel);
+        } else {
+            sync_incremental(&storage, &cogz);
+        }
+        assert_eq!(status(keep), "active");
+        assert_eq!(status(drop), "stale");
+        let active_on_path: i64 = storage
+            .conn()
+            .query_row(
+                "SELECT COUNT(*) FROM entities WHERE file_path = ?1 AND status = 'active'",
+                [rel],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(active_on_path, 1);
+    }
+}

@@ -199,6 +199,23 @@ pub fn get_entities_batch(conn: &Connection, ids: &[String]) -> Result<Vec<Entit
     Ok(entities)
 }
 
+/// Active entities other than `keep_id` that still claim `file_path`.
+/// A file whose `id` frontmatter changed in place leaves the old row
+/// pointing at a path that now belongs to another entity.
+pub fn active_path_claimants(
+    conn: &Connection,
+    file_path: &str,
+    keep_id: &str,
+) -> Result<Vec<String>, StorageError> {
+    let mut stmt = conn.prepare(
+        "SELECT id FROM entities WHERE file_path = ?1 AND id != ?2 AND status = 'active'",
+    )?;
+    let ids = stmt
+        .query_map(rusqlite::params![file_path, keep_id], |r| r.get(0))?
+        .collect::<Result<Vec<String>, _>>()?;
+    Ok(ids)
+}
+
 /// Update an entity's content, title, properties, status, content_hash,
 /// and updated_at. FTS5 trigger fires automatically on UPDATE.
 pub fn update_entity(conn: &Connection, entity: &Entity) -> Result<(), StorageError> {

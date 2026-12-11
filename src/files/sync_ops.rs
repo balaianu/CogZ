@@ -60,6 +60,7 @@ pub(crate) fn sync_parsed_file(
         ));
     }
 
+    retire_path_ghosts(conn, relative_path, &entity_file.id)?;
     match storage::crud::get_entity(conn, &entity_file.id) {
         Ok(existing) => {
             // Hash equality normally implies identical declared state —
@@ -88,6 +89,22 @@ pub(crate) fn sync_parsed_file(
         }
         Err(e) => Err(SyncError::Storage(e)),
     }
+}
+
+/// Mark rows that still claim `relative_path` under another id stale,
+/// as if their file were deleted: the file now belongs to `id`.
+fn retire_path_ghosts(
+    conn: &rusqlite::Connection,
+    relative_path: &str,
+    id: &str,
+) -> Result<(), SyncError> {
+    for ghost in storage::crud::active_path_claimants(conn, relative_path, id)? {
+        storage::crud::update_status(conn, &ghost, "stale")?;
+        if let Err(e) = storage::embeddings::delete_embedding(conn, &ghost) {
+            tracing::warn!("failed to drop embedding for replaced entity {ghost}: {e}");
+        }
+    }
+    Ok(())
 }
 
 /// Update an entity. If the file's status would require an illegal
