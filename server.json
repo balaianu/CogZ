@@ -10,6 +10,28 @@
   },
   "packages": [
     {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "@balaianu/cogz",
+      "version": "0.5.7",
+      "runtimeHint": "npx",
+      "transport": {
+        "type": "stdio"
+      },
+      "runtimeArguments": [
+        {
+          "type": "positional",
+          "value": "-y"
+        }
+      ],
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp-stdio"
+        }
+      ]
+    },
+    {
       "registryType": "oci",
       "identifier": "ghcr.io/balaianu/cogz:0.5.7",
       "transport": {
