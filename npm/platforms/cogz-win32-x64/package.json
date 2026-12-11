@@ -1,0 +1,15 @@
+{
+  "name": "@balaianu/cogz-win32-x64",
+  "version": "0.0.0",
+  "description": "Prebuilt CogZ binary for win32-x64. Do not depend on this package directly — install @balaianu/cogz, which selects the correct platform binary automatically.",
+  "license": "MIT",
+  "homepage": "https://github.com/balaianu/CogZ",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/balaianu/CogZ.git",
+    "directory": "npm/platforms/cogz-win32-x64"
+  },
+  "os": ["win32"],
+  "cpu": ["x64"],
+  "files": ["bin"]
+}
