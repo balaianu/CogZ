@@ -10,6 +10,8 @@ cd "$(dirname "$0")"
 VER=$(echo "${MCP_REGISTRY_VERSION:-$(git describe --tags --abbrev=0)}" | sed 's/^v//')
 echo "Publishing io.github.balaianu/cogz v$VER"
 
+# Stamp every version field: top-level, the OCI identifier tag, and
+# the npm package version — all move in lockstep with the release tag.
 sed -i.bak -e "s/\"version\": \"[^\"]*\"/\"version\": \"$VER\"/g" \
            -e "s|ghcr.io/balaianu/cogz:[^\"]*|ghcr.io/balaianu/cogz:$VER|g" server.json \
     && rm server.json.bak
