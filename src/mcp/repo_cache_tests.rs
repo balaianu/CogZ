@@ -144,3 +144,35 @@ async fn resolve_repo_blocking_resolves_cached_repo() {
         .unwrap();
     assert_eq!(state.cogz_dir, repo.join(".cogz"));
 }
+
+/// A repo path that does not exist at all is what containerized
+/// deployments produce — the container can't see the host filesystem.
+/// The error must name the volume-mount contract, not just "not found".
+#[tokio::test(flavor = "current_thread")]
+async fn nonexistent_repo_error_explains_container_mounting() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().canonicalize().unwrap();
+    let cogz_dir = repo.join(".cogz");
+    std::fs::create_dir_all(&cogz_dir).unwrap();
+    let storage = Arc::new(Storage::open_memory().unwrap());
+    let server = crate::mcp::server::CogzServer::with_models_dir(
+        storage,
+        Config::default_for("test-project"),
+        cogz_dir,
+        &repo.join("models"),
+    );
+    let missing = repo.join("definitely-not-here").display().to_string();
+    let err = match crate::mcp::server::resolve_repo_blocking(&server, &missing).await {
+        Ok(_) => panic!("expected error for a nonexistent repo path"),
+        Err(e) => e,
+    };
+    let text = format!("{err:?}");
+    assert!(
+        text.contains("volume-mounted"),
+        "container guidance missing from error: {text}"
+    );
+    assert!(
+        text.contains("exact host path"),
+        "mount shape must be explicit: {text}"
+    );
+}

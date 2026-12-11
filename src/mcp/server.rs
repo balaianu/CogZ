@@ -152,10 +152,19 @@ impl CogzServer {
     pub fn resolve_repo(&self, repo: &str) -> Result<Arc<RepoState>, McpError> {
         let path = PathBuf::from(repo);
         let canonical = path.canonicalize().map_err(|e| {
-            mcp_invalid_parameter(&format!(
+            let mut msg = format!(
                 "Cannot resolve repo path '{}': {}. Provide an absolute path to the project root.",
                 repo, e
-            ))
+            );
+            if e.kind() == std::io::ErrorKind::NotFound {
+                msg.push_str(
+                    " If cogz runs inside a container, the host path does not exist \
+                     inside it — the repo must be volume-mounted at its exact host path \
+                     (e.g. `-v /home/you/proj:/home/you/proj`), because tool calls pass \
+                     absolute host paths.",
+                );
+            }
+            mcp_invalid_parameter(&msg)
         })?;
 
         loop {
