@@ -224,7 +224,7 @@ Adds the `vec_rowid` table and backfills it from both vec0 tables — the only d
 
 ### v10 — `search_terms` FTS column
 
-Adds `entities.search_terms` (default `''`) and recreates `entities_fts` as a three-column FTS table — `(title, content, search_terms)` — with matching triggers and a full `rebuild`. When `index.split_identifiers` is enabled, `insert_entity`/`update_entity` derive camelCase/PascalCase/digit subtokens from the title into `search_terms`, closing the identifier tokenization gap (`verifyAuthToken` was previously a single opaque unicode61 token). Rows written while the flag is off keep `''`; `bm25` weights the column below title and content (`0.5`).
+Adds `entities.search_terms` (default `''`) and recreates `entities_fts` as a three-column FTS table — `(title, content, search_terms)` — with matching triggers and a full `rebuild`. When `index.split_identifiers` is enabled, `insert_entity`/`update_entity` derive camelCase/PascalCase/digit subtokens from the title into `search_terms`, closing the identifier tokenization gap (`verifyAuthToken` was previously a single opaque unicode61 token). Rows written while the flag is off keep `''`; `bm25` weights the column below title and content (`0.5`). The FTS rebuild is linear in content size: measured at 0.07 s for 2.9k entities (4.6 MB of content) and 2.0 s for 86k entities (138 MB). Hooks never run it inline — a `--hook-json` capture that finds a pending migration spawns `reindex-bg` and returns no output.
 
 ## Version checking
 
