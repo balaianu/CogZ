@@ -452,18 +452,8 @@ fn run_configure(repo: &std::path::Path, arg: &str, global: bool) -> anyhow::Res
 }
 
 fn main() -> anyhow::Result<()> {
-    use std::io::IsTerminal;
-
-    // Diagnostics never go to stdout: MCP stdio uses stdout as the
-    // transport, and hook commands emit machine-readable JSON there.
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
-        )
-        .with_writer(std::io::stderr)
-        .with_ansi(std::io::stderr().is_terminal())
-        .init();
+    cli::init_tracing();
+    cogz::paths::apply_git_owner_trust();
 
     let cli = Cli::parse();
 

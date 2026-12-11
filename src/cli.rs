@@ -331,3 +331,19 @@ fn print_write_nudge(storage: &Storage, surface: &str) {
         println!("\n{}", cogz::hooks::nudge::format_markdown(&fresh));
     }
 }
+
+/// Install the stderr tracing subscriber (`RUST_LOG`, default `warn`).
+pub fn init_tracing() {
+    use std::io::IsTerminal;
+
+    // Diagnostics never go to stdout: MCP stdio uses stdout as the
+    // transport, and hook commands emit machine-readable JSON there.
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
+        )
+        .with_writer(std::io::stderr)
+        .with_ansi(std::io::stderr().is_terminal())
+        .init();
+}

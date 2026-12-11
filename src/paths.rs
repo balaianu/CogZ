@@ -34,3 +34,21 @@ pub fn state_dir() -> PathBuf {
         .map(|d| d.join("state"))
         .unwrap_or_else(std::env::temp_dir)
 }
+
+/// Environment variable that disables libgit2's repository-owner check.
+pub const GIT_TRUST_ALL_OWNERS_ENV: &str = "COGZ_GIT_TRUST_ALL_OWNERS";
+
+/// Disable libgit2's `safe.directory` owner check when
+/// `COGZ_GIT_TRUST_ALL_OWNERS=1`. The container image sets it: its fixed
+/// `cogz` user rarely matches the uid owning a mounted repo, and the
+/// check would otherwise make every git-backed feature return nothing.
+/// Call before any other thread starts.
+pub fn apply_git_owner_trust() {
+    if std::env::var(GIT_TRUST_ALL_OWNERS_ENV).as_deref() != Ok("1") {
+        return;
+    }
+    // SAFETY: called at startup before other threads use libgit2.
+    if let Err(e) = unsafe { git2::opts::set_verify_owner_validation(false) } {
+        tracing::warn!("could not disable git owner validation: {e}");
+    }
+}

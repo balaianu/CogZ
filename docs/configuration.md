@@ -192,6 +192,14 @@ If you change `dimension`, you must also change both `code_model` and `knowledge
 | `tiered_push` | bool | `true` | Tiered push: task/escalation packs carry Tier-0 orientation (identity + top rules) and gate Tier-1 search content on retrieval confidence. Off → pre-tiering pack behavior. |
 | `tier0_rules` | usize | `3` | Number of top-scored rules in a task/escalation pack's Tier-0 baseline. |
 
+## Environment variables
+
+| Variable | Effect |
+|---|---|
+| `RUST_LOG` | Diagnostic log level on stderr (default `warn`). |
+| `ORT_DYLIB_PATH` | Load ONNX Runtime from this library instead of the managed copy. |
+| `COGZ_GIT_TRUST_ALL_OWNERS` | `1` disables libgit2's repository-owner (`safe.directory`) check. The container image sets it, because its `cogz` user rarely owns the mounted repository; without it, co-change mining, git-diff reindex and rule provenance silently find no history. Leave it unset on shared multi-user hosts. |
+
 ## Validation
 
 Config is validated at startup. The following are checked:
