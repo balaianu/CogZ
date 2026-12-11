@@ -1,4 +1,4 @@
-651 src/commands/mod.rs
+586 src/commands/mod.rs
 549 src/config/settings.rs
 490 src/consolidate/merge_tests.rs
 538 src/context/compress.rs
