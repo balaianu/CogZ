@@ -372,3 +372,46 @@ fn heal_recovers_orphaned_record_unconditionally() {
     assert_eq!(on_disk.status, "active");
     assert!(on_disk.frontmatter.get("stale_reason").is_none());
 }
+
+#[test]
+fn post_index_pass_leaves_record_files_byte_identical() {
+    let (_d, storage, cogz) = setup();
+    let code_id = "aaaa0000-0000-4000-8000-0000000000cc";
+    {
+        let conn = storage.conn();
+        insert_entity(&conn, &make_code(code_id, "h1")).unwrap();
+    }
+    // Observations and decision knowledge are append-only history: a
+    // maintenance pass that stamps them dirties committed files.
+    let obs = make_typed_entity(
+        &storage,
+        &cogz,
+        "88888888-8888-4888-8888-888888888888",
+        FileEntityType::Observation,
+        serde_json::json!({}),
+        code_id,
+        &[],
+    );
+    let decision = make_typed_entity(
+        &storage,
+        &cogz,
+        "99999999-9999-4999-8999-999999999999",
+        FileEntityType::Knowledge,
+        serde_json::json!({"category": "decisions"}),
+        code_id,
+        &[],
+    );
+    let before: Vec<String> = [&obs, &decision]
+        .iter()
+        .map(|ef| std::fs::read_to_string(ef.file_path(&cogz)).unwrap())
+        .collect();
+
+    let stats = post_index_pass(&storage, &cogz);
+
+    assert_eq!(stats.verified_backfilled, 0);
+    let after: Vec<String> = [&obs, &decision]
+        .iter()
+        .map(|ef| std::fs::read_to_string(ef.file_path(&cogz)).unwrap())
+        .collect();
+    assert_eq!(before, after);
+}
