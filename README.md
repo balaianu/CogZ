@@ -119,6 +119,13 @@ cogz init
 cogz index
 ```
 
+The installers and `cogz update` check each download against the release's `SHA256SUMS`. Release binaries and `SHA256SUMS` also carry GitHub build-provenance attestations (container images do too, starting with the first release after 0.6.13). To verify that a file was built by this repository's release workflow:
+
+```bash
+gh attestation verify cogz-x86_64-unknown-linux-gnu --repo balaianu/CogZ
+gh attestation verify oci://ghcr.io/balaianu/cogz:latest --repo balaianu/CogZ
+```
+
 See [Getting Started](docs/getting-started.md) for the mental model and a complete walkthrough.
 
 ## MCP integration
