@@ -232,8 +232,9 @@ fn download_ort() -> Result<PathBuf, std::io::Error> {
         ));
     };
 
-    // Copy the library to cogz's lib dir
-    std::fs::copy(&src_lib, &lib_path)?;
+    // Another process may be probing this path for an existing
+    // runtime: it must never find a partially copied library.
+    crate::files::atomic::atomic_copy(&src_lib, &lib_path)?;
 
     // On Windows, the DLL may have companion libraries that need to be
     // in the same directory. Copy all .dll files from the lib directory
@@ -250,7 +251,7 @@ fn download_ort() -> Result<PathBuf, std::io::Error> {
                 {
                     let dest = lib_dir.join(name);
                     if !dest.exists() {
-                        let _ = std::fs::copy(&path, &dest);
+                        let _ = crate::files::atomic::atomic_copy(&path, &dest);
                     }
                 }
             }

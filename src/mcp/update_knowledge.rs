@@ -152,8 +152,14 @@ pub fn update_knowledge_file(
             // replaced the old file in place.
             if new_path != abs_path {
                 let _ = std::fs::remove_file(&new_path);
-            } else if let Some(ref bytes) = original_bytes {
-                let _ = std::fs::write(&abs_path, bytes);
+            } else if let Some(ref bytes) = original_bytes
+                && let Err(e) = crate::files::atomic::atomic_write(&abs_path, bytes)
+            {
+                tracing::warn!(
+                    "failed to restore {} after sync failure: {}",
+                    abs_path.display(),
+                    e
+                );
             }
             let err = &sync_result.errors[0];
             return Err(mcp_error(
