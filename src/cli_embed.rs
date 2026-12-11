@@ -195,9 +195,9 @@ pub(crate) fn spawn_code_embed_background(
     // Find the cogz binary.
     let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("cogz"));
 
-    // Spawn the background process. `--lock-held` marks the parent as
-    // already holding `.bg.lock` — the child is then the designated
-    // worker and skips its own lock acquisition.
+    // Spawn the background process. `--lock-held` tells the child that
+    // this process holds `.bg.lock` and is about to exit, so it waits
+    // for the lock rather than treating it as another worker's.
     let mut cmd = std::process::Command::new(&exe);
     cmd.arg("embed-bg")
         .arg("--db")

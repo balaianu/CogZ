@@ -94,8 +94,8 @@ pub fn run_reindex_bg(repo: &Path, db_path: &Path) -> anyhow::Result<()> {
     let mut targets = file_targets;
     targets.extend(code_targets);
     if !targets.is_empty() {
-        // `.bg.lock` is already held by this process — an embed-bg
-        // spawn defers to it as the designated worker.
+        // This process holds `.bg.lock`; an embed-bg spawn waits for
+        // it to be released when this process exits.
         let embedded = crate::cli_embed::embed_synced(&storage, &config, &targets, &cogz_dir, true);
         if embedded > 0 {
             eprintln!("reindex-bg: {} embedded", embedded);

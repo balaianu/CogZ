@@ -25,6 +25,22 @@ pub fn try_acquire(cogz_dir: &Path) -> Option<File> {
     Some(file)
 }
 
+/// Wait up to `timeout` to become the background worker. A `flock`
+/// is not inherited across `exec`, so a worker handed off from a
+/// lock-holding parent must take the lock itself once the parent exits.
+pub fn acquire_within(cogz_dir: &Path, timeout: std::time::Duration) -> Option<File> {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        if let Some(lock) = try_acquire(cogz_dir) {
+            return Some(lock);
+        }
+        if std::time::Instant::now() >= deadline || !cogz_dir.is_dir() {
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -41,6 +57,27 @@ mod tests {
         assert!(try_acquire(&cogz_dir).is_none());
         drop(first);
         assert!(try_acquire(&cogz_dir).is_some());
+    }
+
+    #[test]
+    fn handed_off_worker_waits_for_the_parent_to_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let cogz_dir = dir.path().join(".cogz");
+        std::fs::create_dir_all(&cogz_dir).unwrap();
+        let parent = try_acquire(&cogz_dir).unwrap();
+
+        let short = std::time::Duration::from_millis(150);
+        assert!(acquire_within(&cogz_dir, short).is_none());
+
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            drop(parent);
+        });
+        let child = acquire_within(&cogz_dir, std::time::Duration::from_secs(5));
+        releaser.join().unwrap();
+        assert!(child.is_some());
+        // The handed-off worker now excludes any later spawn.
+        assert!(try_acquire(&cogz_dir).is_none());
     }
 
     #[test]

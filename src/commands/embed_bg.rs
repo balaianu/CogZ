@@ -6,6 +6,10 @@ use std::time::{Duration, SystemTime};
 
 use crate::cli;
 
+/// How long a handed-off worker waits for its parent to release
+/// `.bg.lock`. The parent spawns it as its last step.
+const HANDOFF_WAIT: Duration = Duration::from_secs(120);
+
 /// Parameters for a `cogz embed-bg` invocation — mirrors the CLI
 /// flags of the same names.
 pub struct EmbedBgArgs {
@@ -16,7 +20,8 @@ pub struct EmbedBgArgs {
     pub dimension: usize,
     pub idle_ttl: u64,
     pub min_free_mb: u64,
-    /// Parent already holds `.bg.lock` — run as the designated worker.
+    /// Spawned by a parent that holds `.bg.lock` and is about to exit:
+    /// wait for the lock instead of giving up on contention.
     pub lock_held: bool,
 }
 
@@ -37,20 +42,18 @@ pub fn run_embed_bg(args: &EmbedBgArgs) -> anyhow::Result<()> {
     let ids_file = &args.ids_file;
 
     // One background worker per repo — a second spawn exits instead
-    // of redoing the same embedding work. `lock_held` means the parent
-    // process already holds `.bg.lock` (reindex-bg defers embedding to
-    // this worker), so this process is the designated worker.
-    let _bg_lock = if args.lock_held {
-        None
+    // of redoing the same embedding work. A worker handed off from
+    // reindex-bg (`lock_held`) waits for that parent to exit and
+    // release the lock, then holds it for its own run.
+    let acquired = if args.lock_held {
+        cogz::bg_lock::acquire_within(&args.cogz_dir, HANDOFF_WAIT)
     } else {
-        match cogz::bg_lock::try_acquire(&args.cogz_dir) {
-            Some(lock) => Some(lock),
-            None => {
-                tracing::debug!("embed-bg: another background worker holds .bg.lock, exiting");
-                let _ = std::fs::remove_file(ids_file);
-                return Ok(());
-            }
-        }
+        cogz::bg_lock::try_acquire(&args.cogz_dir)
+    };
+    let Some(_bg_lock) = acquired else {
+        tracing::debug!("embed-bg: another background worker holds .bg.lock, exiting");
+        let _ = std::fs::remove_file(ids_file);
+        return Ok(());
     };
 
     // Clean up stale ID files from crashed background embed processes.

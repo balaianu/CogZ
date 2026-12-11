@@ -396,7 +396,7 @@ enum Commands {
         #[arg(long, default_value_t = 512)]
         min_free_mb: u64,
 
-        /// Parent already holds .bg.lock — run as the designated worker.
+        /// Parent holds .bg.lock and is exiting — wait for the lock.
         #[arg(long)]
         lock_held: bool,
     },
