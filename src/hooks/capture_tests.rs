@@ -1,6 +1,7 @@
 //! Tests for hook payload capture.
 
 use super::*;
+use crate::hooks::payload::read_stdin_capped;
 
 #[test]
 fn oversized_payload_still_yields_fields() {
@@ -102,14 +103,14 @@ fn record_only_records_the_event_without_delivering_a_pack() {
 
     // A young corpus nudges — without suppression there is an
     // emission to suppress.
-    let plain = run_capture_event(&input(false)).unwrap();
+    let plain = run_capture_event_with(&input(false), Some("")).unwrap();
     assert!(!plain.emission.is_empty());
     let (events, deliveries, open) = counts();
     assert_eq!((deliveries, open), (1, 1));
 
     // Record-only: the event lands, but the open delivery stays open
     // and no pack the agent never saw is logged as delivered.
-    let suppressed = run_capture_event(&input(true)).unwrap();
+    let suppressed = run_capture_event_with(&input(true), Some("")).unwrap();
     assert_eq!(suppressed.emission, "");
     assert_eq!(counts(), (events + 1, deliveries, open));
 }
@@ -133,7 +134,7 @@ fn hook_json_silent_skip_emits_nothing() {
             hook_format: crate::hooks::format::HookFormat::Claude,
             record_only: false,
         };
-        run_capture_event(&input).expect("silent skip must succeed")
+        run_capture_event_with(&input, Some("")).expect("silent skip must succeed")
     }
 
     let bare = tempfile::tempdir().unwrap();

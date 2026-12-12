@@ -6,7 +6,6 @@
 443 src/files/entities.rs
 418 src/files/frontmatter.rs
 430 src/files/sync.rs
-448 src/hooks/capture.rs
 949 src/hooks/lifecycle.rs
 411 src/index/reanchor.rs
 525 src/index/sync/tests.rs
