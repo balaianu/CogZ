@@ -62,6 +62,12 @@ fn hook_defers_pending_migration_to_background_worker() {
         !stdout.contains("Always run the gate"),
         "hook delivered a pack instead of deferring: {stdout}"
     );
+    // The deferral is visible: a silent capture blackout reads as a
+    // broken system, so the emission must say what is happening.
+    assert!(
+        stdout.contains("migration running in the background"),
+        "migration handoff must surface a notice: {stdout}"
+    );
 
     // The worker it spawned finishes the migration.
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -72,4 +78,28 @@ fn hook_defers_pending_migration_to_background_worker() {
         );
         std::thread::sleep(Duration::from_millis(200));
     }
+
+    // Once the migration completes the blackout ends: the next hook
+    // firing captures and delivers normally.
+    let mut child = Command::new(COGZ_BIN)
+        .args([
+            "capture-event",
+            "session_start",
+            "--hook-json",
+            "--fts-only",
+            "--repo",
+        ])
+        .arg(repo)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"{}").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("Always run the gate"),
+        "capture must resume after the migration completes: {stdout}"
+    );
 }

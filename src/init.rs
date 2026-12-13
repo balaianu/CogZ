@@ -27,6 +27,8 @@ cogz.db-*
 cogz.db.*
 *.lock
 .*.tmp
+.bg.failures
+reindex-bg.log
 ";
 
 /// First line of the team-sharing template, which identifies a

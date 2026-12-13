@@ -165,10 +165,33 @@ fn run_capture_event_with(
 
     // A pending schema migration (an FTS rebuild on a large repo) can
     // outlast the hook's timeout: hand it to the background worker and
-    // skip this event rather than hold the agent up.
-    if input.hook_json && crate::storage::needs_migration(&db_path).unwrap_or(false) {
-        super::reindex::spawn_reindex_bg(input.repo, true);
-        return Ok(CaptureResult::empty(""));
+    // skip this event rather than hold the agent up. The handoff is
+    // not silent — a capture blackout with no visible cause read as a
+    // broken system in practice — so the emission carries a notice,
+    // and the spawn is debounced: a worker already running or already
+    // failing is not helped by a storm of duplicates. Probe errors
+    // propagate rather than swallowing to `false`, which would run
+    // the migration inline and blow the hook timeout anyway.
+    if input.hook_json && crate::storage::needs_migration(&db_path)? {
+        let outcome = super::reindex::spawn_reindex_bg(input.repo, false);
+        if input.record_only {
+            return Ok(CaptureResult::empty(""));
+        }
+        let notice = if outcome == super::reindex::SpawnOutcome::CircuitOpen {
+            "cogz: background indexing failed repeatedly — memory capture paused.              Run `cogz index` manually (worker errors are in .cogz/reindex-bg.log)."
+        } else {
+            "cogz: index schema migration running in the background — memory capture              paused until it finishes. Events in this window are not recorded."
+        };
+        let emission = crate::hooks::format::hook_json(
+            &event,
+            None,
+            None,
+            Some(notice),
+            input.hook_format,
+            Some(input.repo),
+            None,
+        );
+        return Ok(CaptureResult::empty(&emission));
     }
 
     let storage = Arc::new(Storage::open(&db_path, config.embedding.dimension)?);

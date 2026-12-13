@@ -17,7 +17,27 @@ use cogz::storage::Storage;
 /// Run the background reindex process. Opens the DB, syncs `.cogz/`
 /// entity files, runs `reindex_code` (git diff + processing + baseline
 /// update), flags stale knowledge, and defers embedding to `embed-bg`.
+///
+/// The outcome drives the failure circuit breaker: an error increments
+/// the consecutive-failure count, success clears it. Hooks read the
+/// count before spawning — repeated failure stops the spawn loop and
+/// surfaces a run-`cogz index`-manually notice instead of a silent
+/// capture blackout.
 pub fn run_reindex_bg(repo: &Path, db_path: &Path) -> anyhow::Result<()> {
+    match run_reindex_bg_inner(repo, db_path) {
+        Ok(()) => {
+            cogz::hooks::reindex::clear_worker_failures(repo);
+            Ok(())
+        }
+        Err(e) => {
+            let count = cogz::hooks::reindex::record_worker_failure(repo);
+            eprintln!("reindex-bg: failed ({count} consecutive): {e:#}");
+            Err(e)
+        }
+    }
+}
+
+fn run_reindex_bg_inner(repo: &Path, db_path: &Path) -> anyhow::Result<()> {
     let cogz_dir = repo.join(".cogz");
     let config_path = cogz_dir.join("config.toml");
 

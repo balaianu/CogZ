@@ -15,24 +15,50 @@ const DEBOUNCE_SECONDS: i64 = 60;
 /// clones) accumulate in the temp dir forever.
 const SWEEP_AGE_SECONDS: u64 = 3600;
 
+/// What came of a spawn attempt — callers use it to pick the notice
+/// they surface, since a skipped spawn and a tripped breaker are very
+/// different states.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpawnOutcome {
+    Spawned,
+    Debounced,
+    NoDb,
+    /// Too many consecutive worker failures — spawning more workers
+    /// changes nothing, so the hook says so instead of looping.
+    CircuitOpen,
+    /// The process itself failed to spawn — systemic trouble (binary
+    /// missing, resource exhaustion), counted toward the breaker.
+    SpawnFailed,
+}
+
+/// Consecutive worker failures before the breaker trips. Below the
+/// cap the next hook retries; at it, spawning stops until a worker
+/// or a manual `cogz index` succeeds and clears the marker.
+pub const FAILURE_BREAKER_LIMIT: u32 = 3;
+
 /// Spawn a background reindex process for the given repo. The hook
 /// returns immediately; the reindex runs in a detached process.
 ///
 /// For `session_start`, `force` should be true (no debounce — this
 /// is the primary recovery path and only fires once per session).
-/// For `prompt_submit`, `force` should be false (debounced — may
-/// fire many times per session).
-pub fn spawn_reindex_bg(repo: &Path, force: bool) {
+/// For `prompt_submit` and the migration handoff, `force` should be
+/// false — a worker that is already running or already failing is not
+/// helped by a spawn storm.
+pub fn spawn_reindex_bg(repo: &Path, force: bool) -> SpawnOutcome {
+    if failure_count(repo) >= FAILURE_BREAKER_LIMIT {
+        tracing::warn!("reindex-bg: failure breaker open, not spawning");
+        return SpawnOutcome::CircuitOpen;
+    }
     if !force && is_debounced(repo) {
         tracing::debug!("reindex-bg: debounced, skipping");
-        return;
+        return SpawnOutcome::Debounced;
     }
 
     let db_path = match resolve_db_path(repo) {
         Some(p) => p,
         None => {
             tracing::debug!("reindex-bg: no DB found, skipping");
-            return;
+            return SpawnOutcome::NoDb;
         }
     };
 
@@ -48,6 +74,23 @@ pub fn spawn_reindex_bg(repo: &Path, force: bool) {
 
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("cogz"));
 
+    // stderr goes to a log file, not the void: the worker is the only
+    // migration and recovery path, and a silently failing worker is
+    // a capture blackout nobody can diagnose. Appending is unbounded
+    // in theory, but runs are debounced and failure loops stop at the
+    // breaker, so growth stays small in practice.
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(repo.join(".cogz").join("reindex-bg.log"));
+    let stderr = match log {
+        Ok(f) => std::process::Stdio::from(f),
+        Err(e) => {
+            tracing::warn!("reindex-bg: cannot open worker log: {e}");
+            std::process::Stdio::null()
+        }
+    };
+
     let result = std::process::Command::new(&exe)
         .arg("reindex-bg")
         .arg("--repo")
@@ -56,7 +99,7 @@ pub fn spawn_reindex_bg(repo: &Path, force: bool) {
         .arg(&db_path)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(stderr)
         .spawn();
 
     match result {
@@ -67,11 +110,46 @@ pub fn spawn_reindex_bg(repo: &Path, force: bool) {
             );
             // Detach the child so it survives the parent's exit.
             drop(child);
+            SpawnOutcome::Spawned
         }
         Err(e) => {
             tracing::warn!("reindex-bg: failed to spawn: {}", e);
+            record_worker_failure(repo);
+            SpawnOutcome::SpawnFailed
         }
     }
+}
+
+// ─── Failure circuit breaker ──────────────────────────────────────
+
+/// The breaker's only state: a count of consecutive worker failures.
+/// Lives in `.cogz` rather than the state dir because it is repo
+/// state — the breaker must follow the repo, not the user.
+fn failure_marker(repo: &Path) -> PathBuf {
+    repo.join(".cogz").join(".bg.failures")
+}
+
+/// Consecutive worker failures recorded so far. A missing or
+/// unreadable marker is zero — the breaker fails open, since a
+/// spawn attempt is cheaper than a silent stall.
+pub fn failure_count(repo: &Path) -> u32 {
+    std::fs::read_to_string(failure_marker(repo))
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+/// Record one worker failure. Returns the new count.
+pub fn record_worker_failure(repo: &Path) -> u32 {
+    let count = failure_count(repo).saturating_add(1);
+    let _ = std::fs::write(failure_marker(repo), count.to_string());
+    count
+}
+
+/// Clear the failure count — a worker or a manual index succeeded,
+/// so the breaker closes and background spawning resumes.
+pub fn clear_worker_failures(repo: &Path) {
+    let _ = std::fs::remove_file(failure_marker(repo));
 }
 
 /// Check whether a background reindex was triggered recently (within
@@ -242,5 +320,61 @@ mod tests {
         assert!(is_debounced(repo.path()));
 
         let _ = std::fs::remove_file(&path);
+    }
+}
+
+#[cfg(test)]
+mod breaker_tests {
+    use super::*;
+
+    fn repo_with_cogz() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".cogz")).unwrap();
+        dir
+    }
+
+    #[test]
+    fn failure_count_increments_and_clears() {
+        let repo = repo_with_cogz();
+        assert_eq!(failure_count(repo.path()), 0);
+        assert_eq!(record_worker_failure(repo.path()), 1);
+        assert_eq!(record_worker_failure(repo.path()), 2);
+        assert_eq!(failure_count(repo.path()), 2);
+        clear_worker_failures(repo.path());
+        assert_eq!(failure_count(repo.path()), 0);
+    }
+
+    #[test]
+    fn breaker_trips_at_the_limit_and_unreadable_marker_fails_open() {
+        let repo = repo_with_cogz();
+        for _ in 0..FAILURE_BREAKER_LIMIT {
+            record_worker_failure(repo.path());
+        }
+        assert!(failure_count(repo.path()) >= FAILURE_BREAKER_LIMIT);
+
+        // Garbage content reads as zero — a spawn attempt is cheaper
+        // than a silent stall.
+        std::fs::write(repo.path().join(".cogz/.bg.failures"), "junk").unwrap();
+        assert_eq!(failure_count(repo.path()), 0);
+    }
+
+    #[test]
+    fn tripped_breaker_refuses_the_spawn() {
+        let repo = repo_with_cogz();
+        for _ in 0..FAILURE_BREAKER_LIMIT {
+            record_worker_failure(repo.path());
+        }
+        // No db, no config — irrelevant: the breaker check comes
+        // first, so the refusal proves it.
+        assert_eq!(
+            spawn_reindex_bg(repo.path(), true),
+            SpawnOutcome::CircuitOpen
+        );
+    }
+
+    #[test]
+    fn missing_db_reports_no_db() {
+        let repo = repo_with_cogz();
+        assert_eq!(spawn_reindex_bg(repo.path(), true), SpawnOutcome::NoDb);
     }
 }
