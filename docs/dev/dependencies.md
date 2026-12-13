@@ -24,6 +24,7 @@ CogZ's dependency policy and pinned versions. New dependencies must follow the r
 |---|---|---|
 | `serde` | `1` (derive) | Serialization framework |
 | `serde_json` | `1` | JSON for MCP responses and event payloads |
+| `base64` | `0.22` | DSSE payload decode for release attestation verification |
 | `toml` | `1.1` | Config file parsing |
 | `toml_edit` | `=0.25.17` | Format-preserving TOML merge for `cogz configure` (exact pin — newest releases inside 7-day window) |
 
@@ -112,7 +113,6 @@ CogZ's dependency policy and pinned versions. New dependencies must follow the r
 | Crate | Version | Purpose |
 |---|---|---|
 | `pretty_assertions` | `1` | Readable assertion failures |
-| `filetime` | `0.2` | File modification time in tests |
 | `rmcp` | `=3.12.1` (transport-io, client) | MCP client for subprocess tests |
 
 ## Build decisions
@@ -121,6 +121,7 @@ CogZ's dependency policy and pinned versions. New dependencies must follow the r
 - **`git2` with no default features** — disables SSH and HTTPS support. CogZ only needs local repo discovery, working-tree diff, and commit-history diff for co-change mining, not remote operations. Using libgit2 for co-change also removes the `git` binary dependency and user-config hazards (`textconv`, external diff drivers) that would corrupt parsed `git log -p` output.
 - **`ort` with `load-dynamic` + `ndarray`** — loads ONNX Runtime as a shared library at runtime rather than linking it at build time. Keeps the binary small and allows runtime upgrades.
 - **`rmcp` exact pin** — MCP SDK releases have introduced breaking API changes between minors; an exact pin prevents surprise upgrades.
+- **Model integrity pins** — ONNX model and tokenizer files download from community HuggingFace re-exports, an unauthenticated channel beyond TLS. `src/embed/registry.rs` pins SHA-256 for every file of each registered model (trust-on-first-use bootstrap, same posture as Cargo.lock). Downloads verify before use; loads verify before `commit_from_file` — the large ONNX file through a `.cogz-verified` marker memo, small files fresh every time. Mismatch deletes the cache and fails closed to FTS-only. Unregistered custom models load with a loud UNVERIFIED warning rather than a refusal. Validate pin updates with `cargo test --test test_pin_validation -- --ignored`.
 - **`rmcp-macros` exact pin** — rmcp requires its macros with a floating caret (`^3.11.0`), but the macro generates code against library internals, so the pair is semver-locked in effect even though upstream does not declare it. A fresh resolution can pair rmcp 3.11.0 with macros 3.12+, which emits calls to functions the older library lacks (`reject_cursor` — CI red 2026-12-08). The pin exists only to constrain transitive resolution; no code imports it. When bumping rmcp, bump rmcp-macros to the same version in the same commit.
 
 ## Adding a dependency

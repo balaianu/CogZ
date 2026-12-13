@@ -374,6 +374,7 @@ version = "0.6.13"
 dependencies = [
  "aho-corasick",
  "anyhow",
+ "base64 0.22.1",
  "chrono",
  "clap",
  "fs2",
