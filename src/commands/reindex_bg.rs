@@ -25,10 +25,15 @@ use cogz::storage::Storage;
 /// capture blackout.
 pub fn run_reindex_bg(repo: &Path, db_path: &Path) -> anyhow::Result<()> {
     match run_reindex_bg_inner(repo, db_path) {
-        Ok(()) => {
+        // Only a worker that actually ran the migration/index pass
+        // proves health. A lock-contended no-op verified nothing —
+        // clearing the breaker on it would let a failing long-running
+        // worker's count get reset by the no-op spawns behind it.
+        Ok(true) => {
             cogz::hooks::reindex::clear_worker_failures(repo);
             Ok(())
         }
+        Ok(false) => Ok(()),
         Err(e) => {
             let count = cogz::hooks::reindex::record_worker_failure(repo);
             eprintln!("reindex-bg: failed ({count} consecutive): {e:#}");
@@ -37,7 +42,9 @@ pub fn run_reindex_bg(repo: &Path, db_path: &Path) -> anyhow::Result<()> {
     }
 }
 
-fn run_reindex_bg_inner(repo: &Path, db_path: &Path) -> anyhow::Result<()> {
+/// Returns whether real work ran — false only for the lock-contended
+/// early exit, true for every completed pass.
+fn run_reindex_bg_inner(repo: &Path, db_path: &Path) -> anyhow::Result<bool> {
     let cogz_dir = repo.join(".cogz");
     let config_path = cogz_dir.join("config.toml");
 
@@ -47,7 +54,7 @@ fn run_reindex_bg_inner(repo: &Path, db_path: &Path) -> anyhow::Result<()> {
         Some(lock) => lock,
         None => {
             eprintln!("reindex-bg: another background worker holds .bg.lock, exiting");
-            return Ok(());
+            return Ok(false);
         }
     };
 
@@ -122,5 +129,5 @@ fn run_reindex_bg_inner(repo: &Path, db_path: &Path) -> anyhow::Result<()> {
         }
     }
 
-    Ok(())
+    Ok(true)
 }

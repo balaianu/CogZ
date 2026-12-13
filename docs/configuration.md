@@ -99,7 +99,7 @@ tier0_rules = 3
 | `auto_download` | bool | `true` | Download models from HuggingFace on first use. Set `false` to forbid downloads — already-installed models still load. |
 | `force_fts_only` | bool | `false` | Never load embedding or NLI models — retrieval runs FTS-only even when models are installed. For air-gapped or memory-constrained deployments; skips model resolution entirely. |
 | `code_embeddings` | bool | `true` | Embed code entities with `code_model`. Set `false` to skip the code model entirely (no download, no background embedding) — code retrieval then relies on FTS + graph expansion while knowledge/rule/observation entities keep semantic search. |
-| `model_idle_ttl` | u64 | `300` | Seconds before idle ONNX models unload from memory. `0` = never unload. |
+| `model_idle_ttl` | u64 | `300` | Seconds before idle ONNX models unload from memory. `0` = never unload. In a multi-repo MCP session, models are shared across repos for memory efficiency and the resource policy (`model_idle_ttl`, `model_min_free_mb`) of whichever repo loads the model first applies to the shared instance — keep these values consistent across repos that share an agent. |
 | `model_min_free_mb` | u64 | `512` | Minimum free RAM (MB) to load a model. Below this, degrades to FTS-only. `0` = no check. |
 
 **Available models** (see `src/embed/registry.rs`):
@@ -114,7 +114,9 @@ tier0_rules = 3
 
 If you change `dimension`, you must also change both `code_model` and `knowledge_model` to models with matching dimensions. Config validation cross-references the registry and rejects mismatches at startup.
 
-A model ID that is not in the built-in registry is still allowed, since custom models are supported, but `cogz index` prints a notice before downloading it and `cogz doctor` lists it. Because `config.toml` is usually committed, a team member can change which repository models are fetched from; review custom model repos before trusting them.
+Model integrity is enforced against a built-in pin table: every registered model's ONNX, tokenizer, and config files are verified by SHA-256 on download and on load, and a mismatch deletes the cache and refuses the load.
+
+A model ID that is not in the registry is **unpinned** — cogz cannot verify its content — and is refused by default at both download and load time. Because `config.toml` is committed and shared, the registry model list is the only model configuration a repository can impose on a fresh clone by itself. To use a custom model, the operator must opt in on each machine with the environment variable `COGZ_ALLOW_UNPINNED_MODELS=1` — a per-machine trust decision that committed repo config cannot make for you. Review custom model repos carefully before opting in: ONNX content is parsed by native code, and an unverifiable model can also silently degrade retrieval quality.
 
 ### `[search]`
 

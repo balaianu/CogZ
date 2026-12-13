@@ -103,3 +103,59 @@ fn hook_defers_pending_migration_to_background_worker() {
         "capture must resume after the migration completes: {stdout}"
     );
 }
+
+#[test]
+fn lock_contended_worker_does_not_clear_failure_breaker() {
+    // A worker that exits because another worker holds `.bg.lock` did
+    // no work — it must not reset the consecutive-failure count, or a
+    // persistently failing long-running worker's breaker never opens.
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    assert!(cogz(repo, &["init"]).status.success());
+    assert!(cogz(repo, &["index", "--no-download"]).status.success());
+
+    // Seed two consecutive failures.
+    std::fs::write(repo.join(".cogz/.bg.failures"), "2").unwrap();
+    // Hold the background lock the way a running worker would.
+    let _lock = cogz::bg_lock::try_acquire(&repo.join(".cogz")).expect("lock free in test");
+
+    let out = Command::new(COGZ_BIN)
+        .args(["reindex-bg", "--repo"])
+        .arg(repo)
+        .arg("--db")
+        .arg(repo.join(".cogz/cogz.db"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "no-op worker still exits 0");
+    assert_eq!(
+        std::fs::read_to_string(repo.join(".cogz/.bg.failures")).unwrap(),
+        "2",
+        "contended no-op must not clear the failure count"
+    );
+}
+
+#[test]
+fn successful_worker_clears_failure_breaker() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    assert!(cogz(repo, &["init"]).status.success());
+    assert!(cogz(repo, &["index", "--no-download"]).status.success());
+
+    std::fs::write(repo.join(".cogz/.bg.failures"), "2").unwrap();
+    let out = Command::new(COGZ_BIN)
+        .args(["reindex-bg", "--repo"])
+        .arg(repo)
+        .arg("--db")
+        .arg(repo.join(".cogz/cogz.db"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "worker run: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !repo.join(".cogz/.bg.failures").exists(),
+        "a completed pass clears the breaker"
+    );
+}

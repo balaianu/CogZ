@@ -338,7 +338,13 @@ cogz update [--check]
 **Flags:**
 - `--check` — check if an update is available without downloading or installing. Prints `CogZ is up to date (v...)` or `Update available: v... → v...`.
 
-Without `--check`, downloads the latest release binary, verifies the SHA256 checksum, and atomically replaces the current binary.
+Without `--check`, downloads the latest release binary, verifies it, and atomically replaces the current binary.
+
+Verification is layered:
+
+1. **Checksum** — the binary's SHA-256 must match the release's `SHA256SUMS` entry. A missing manifest is a hard failure, never a skip.
+2. **Build provenance** — the binary must carry a GitHub attestation whose signer certificate is the release workflow of this repository **at the release's own tag** (`release.yml@refs/tags/vX.Y.Z`). The certificate binding — not just the attestation payload — is what is checked, so a bundle minted by someone else's keyless identity cannot pass, and an old build cannot be replayed as a new release. GitHub validates the sigstore cryptography server-side at upload; cogz verifies the identity binding locally.
+3. Attestation verification failure is a hard refusal. `COGZ_UPDATE_SKIP_ATTESTATION=1` bypasses it for environments where the API is unreachable — checksum verification still applies — but the bypass is deliberately undocumented in error output; treat it as a backwards-compatibility escape hatch, not a feature.
 
 ## `cogz reset`
 
