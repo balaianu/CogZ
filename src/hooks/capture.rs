@@ -178,9 +178,11 @@ fn run_capture_event_with(
             return Ok(CaptureResult::empty(""));
         }
         let notice = if outcome == super::reindex::SpawnOutcome::CircuitOpen {
-            "cogz: background indexing failed repeatedly — memory capture paused.              Run `cogz index` manually (worker errors are in .cogz/reindex-bg.log)."
+            "cogz: background indexing failed repeatedly — memory capture paused. \
+              Run `cogz index` manually (worker errors are in .cogz/reindex-bg.log)."
         } else {
-            "cogz: index schema migration running in the background — memory capture              paused until it finishes. Events in this window are not recorded."
+            "cogz: index schema migration running in the background — memory capture \
+              paused until it finishes. Events in this window are not recorded."
         };
         let emission = crate::hooks::format::hook_json(
             &event,

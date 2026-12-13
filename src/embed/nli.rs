@@ -188,7 +188,7 @@ impl OnnxNliModel {
         }
 
         // Integrity gate, same contract as the embedding models.
-        if let Some(msg) = super::verify::load_guard(&self.model_id, &self.model_dir) {
+        if let Some(msg) = super::verify::load_guard(&self.model_id, &self.model_dir, &model_path) {
             warn!("{}", msg);
             return Err(EmbeddingError::ModelUnavailable(msg));
         }

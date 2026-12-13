@@ -202,7 +202,7 @@ impl OnnxEmbeddingModel {
 
         // Clean broken cache artifacts before loading. The cache root
         // is the parent of the model directory.
-        if let Some(cache_root) = self.model_dir.parent() {
+        if let Some(cache_root) = super::verify::cache_root_for(&self.model_dir) {
             super::download::clean_broken_cache(cache_root);
         }
 
@@ -226,7 +226,7 @@ impl OnnxEmbeddingModel {
 
         // Integrity gate: pinned models must verify, and a mismatch
         // never loads — the cache is deleted for a clean refetch.
-        if let Some(msg) = super::verify::load_guard(&self.model_id, &self.model_dir) {
+        if let Some(msg) = super::verify::load_guard(&self.model_id, &self.model_dir, &model_path) {
             warn!("{}", msg);
             return Err(EmbeddingError::ModelUnavailable(msg));
         }

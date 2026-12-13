@@ -127,7 +127,9 @@ fn find_existing_lib_inner(trust_cogz_lib_dir: bool) -> Option<PathBuf> {
 fn download_ort() -> Result<PathBuf, std::io::Error> {
     if crate::paths::data_dir().is_none() {
         return Err(std::io::Error::other(
-            "no per-user data directory (HOME unresolved) — refusing to download the              ONNX Runtime into the shared system temp, where another user could replace              it. Install onnxruntime manually and set ORT_DYLIB_PATH, or use FTS-only mode.",
+            "no per-user data directory (HOME unresolved) — refusing to download the \
+             ONNX Runtime into the shared system temp, where another user could replace \
+             it. Install onnxruntime manually and set ORT_DYLIB_PATH, or use FTS-only mode.",
         ));
     }
     if !ort_download_supported() {

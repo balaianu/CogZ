@@ -199,6 +199,24 @@ pub fn pinned_files(model_id: &str) -> Option<&'static [(&'static str, &'static 
                 "tokenizer.json",
                 "91f1def9b9391fdabe028cd3f3fcc4efd34e5d1f08c3bf2de513ebb5911a1854",
             ),
+            (
+                "config.json",
+                "d9cac600c987632c33d61a7ed7f7b3ff0a52e7eb41440b661266a9c88f75ebcd",
+            ),
+        ]),
+        "nomic-ai/CodeRankEmbed" => Some(&[
+            (
+                "onnx/model.onnx",
+                "a5454ae55b5ee6888b8f59f30c645c9da1c6ac887627b84dc62b30064bce9546",
+            ),
+            (
+                "tokenizer.json",
+                "91f1def9b9391fdabe028cd3f3fcc4efd34e5d1f08c3bf2de513ebb5911a1854",
+            ),
+            (
+                "config.json",
+                "96fc4007ae641a67e24cc7410d11f2c42b45cab9ce78bc6a6fd46fd872d5d389",
+            ),
         ]),
         "BAAI/bge-base-en-v1.5" => Some(&[
             (
@@ -223,6 +241,10 @@ pub fn pinned_files(model_id: &str) -> Option<&'static [(&'static str, &'static 
                 "tokenizer.json",
                 "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
             ),
+            (
+                "config.json",
+                "13582bcf2effc85b7bf3d3f5532e686bc1c9ce86bb009d10f0ec33cbe92299dd",
+            ),
         ]),
         "cross-encoder/nli-deberta-v3-xsmall" => Some(&[
             (
@@ -246,6 +268,10 @@ pub fn pinned_files(model_id: &str) -> Option<&'static [(&'static str, &'static 
             (
                 "tokenizer.json",
                 "a86f883318afa11c8c10466f1bf4efaeb6ded28a52cbe57217a8fa0d0a2a87df",
+            ),
+            (
+                "config.json",
+                "ec0bd14cc28640326474399cd61d38ccd52b64900228799d0f81debda8c4bc53",
             ),
         ]),
         _ => None,

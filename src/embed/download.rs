@@ -125,10 +125,21 @@ pub fn download_model(model_id: &str, cache_dir: &Path) -> Result<DownloadedMode
             tracing::info!("model {} verified against registry pins", model_id);
         }
         super::verify::VerifyOutcome::Unpinned => {
-            tracing::warn!(
-                "model {} is not in the integrity registry — downloaded content is UNVERIFIED",
-                model_id
-            );
+            if super::verify::unpinned_models_allowed() {
+                tracing::warn!(
+                    "model {} is not in the integrity registry — downloaded content is \
+                     UNVERIFIED (COGZ_ALLOW_UNPINNED_MODELS opt-in)",
+                    model_id
+                );
+            } else {
+                super::verify::delete_model_cache(model_id, cache_dir);
+                return Err(DownloadError::IntegrityFailure {
+                    model_id: model_id.to_string(),
+                    detail: "not in the integrity registry — set COGZ_ALLOW_UNPINNED_MODELS=1 \
+                             to trust unregistered models explicitly"
+                        .to_string(),
+                });
+            }
         }
         super::verify::VerifyOutcome::Mismatch(detail) => {
             super::verify::delete_model_cache(model_id, cache_dir);
