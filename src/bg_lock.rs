@@ -15,10 +15,15 @@ use std::path::Path;
 pub fn try_acquire(cogz_dir: &Path) -> Option<File> {
     use fs2::FileExt;
     let lock_path = cogz_dir.join(".bg.lock");
+    // The leaf must be a plain file: `.cogz` is partially committed,
+    // so a clone can carry `.bg.lock` as a symlink, and opening it
+    // for writing would truncate the target — the lock file's
+    // content is irrelevant, only the flock matters.
+    crate::security::ensure_writeable_leaf(&lock_path).ok()?;
     let file = File::options()
         .write(true)
         .create(true)
-        .truncate(true)
+        .truncate(false)
         .open(&lock_path)
         .ok()?;
     file.try_lock_exclusive().ok()?;

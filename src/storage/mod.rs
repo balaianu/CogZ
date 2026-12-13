@@ -46,6 +46,8 @@ pub enum StorageError {
     SchemaVersionMismatch { db: u32, expected: u32 },
     #[error("canonical file lock failed: {0}")]
     FileLock(#[source] std::io::Error),
+    #[error("refusing to write through symlink: {0}")]
+    SymlinkLeaf(std::path::PathBuf),
     #[error("failed to read entity file {path}: {source}")]
     EntityFileRead {
         path: std::path::PathBuf,
@@ -162,6 +164,12 @@ impl Storage {
             {
                 tracing::warn!("failed to create DB directory {}: {}", parent.display(), e);
             }
+            // A symlinked db leaf spills migrations and content outside
+            // containment — `.cogz` is partially committed, so a clone
+            // can carry the link.
+            if crate::security::ensure_writeable_leaf(path).is_err() {
+                return Err(StorageError::SymlinkLeaf(path.to_path_buf()));
+            }
             Connection::open(path)?
         };
 
@@ -189,13 +197,14 @@ impl Storage {
             None
         } else {
             let lock_path = path.parent().unwrap_or(Path::new(".")).join(".lock");
-            match std::fs::OpenOptions::new()
-                .create(true)
-                .read(true)
-                .write(true)
-                .truncate(false)
-                .open(&lock_path)
-            {
+            match crate::security::ensure_writeable_leaf(&lock_path).and_then(|()| {
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .read(true)
+                    .write(true)
+                    .truncate(false)
+                    .open(&lock_path)
+            }) {
                 Ok(f) => Some(f),
                 Err(e) => {
                     tracing::warn!(
@@ -287,6 +296,7 @@ impl Storage {
 /// after `timeout` of contention — same contract as `file_lock()`.
 pub fn lock_repo_file(db_path: &Path) -> std::io::Result<std::fs::File> {
     let lock_path = db_path.parent().unwrap_or(Path::new(".")).join(".lock");
+    crate::security::ensure_writeable_leaf(&lock_path)?;
     let file = std::fs::OpenOptions::new()
         .create(true)
         .read(true)

@@ -79,10 +79,13 @@ pub fn spawn_reindex_bg(repo: &Path, force: bool) -> SpawnOutcome {
     // a capture blackout nobody can diagnose. Appending is unbounded
     // in theory, but runs are debounced and failure loops stop at the
     // breaker, so growth stays small in practice.
-    let log = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(repo.join(".cogz").join("reindex-bg.log"));
+    let log_path = repo.join(".cogz").join("reindex-bg.log");
+    let log = crate::security::ensure_writeable_leaf(&log_path).and_then(|()| {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log_path)
+    });
     let stderr = match log {
         Ok(f) => std::process::Stdio::from(f),
         Err(e) => {
@@ -142,7 +145,12 @@ pub fn failure_count(repo: &Path) -> u32 {
 /// Record one worker failure. Returns the new count.
 pub fn record_worker_failure(repo: &Path) -> u32 {
     let count = failure_count(repo).saturating_add(1);
-    let _ = std::fs::write(failure_marker(repo), count.to_string());
+    let marker = failure_marker(repo);
+    // `write` truncates through a symlink — a planted marker leaf
+    // would zero its target.
+    if crate::security::ensure_writeable_leaf(&marker).is_ok() {
+        let _ = std::fs::write(&marker, count.to_string());
+    }
     count
 }
 

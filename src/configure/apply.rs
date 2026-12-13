@@ -60,6 +60,22 @@ pub(super) fn apply(patch: &Patch, upgrade: &Upgrade<'_>) -> Result<Outcome> {
         return Ok(Outcome::Unchanged { path: path.clone() });
     }
 
+    // Write-time symlink refusal. Reading through a symlink is
+    // harmless, and the atomic rename below would replace the link
+    // rather than write through it — but the backup copy *follows*
+    // the link, so a symlinked project config would copy its
+    // target's content into the repository as a committable
+    // `.cogz.bak` file. Dotfile-managed harness configs must be
+    // copies, not links.
+    if path
+        .symlink_metadata()
+        .is_ok_and(|m| m.file_type().is_symlink())
+    {
+        anyhow::bail!(
+            "{} is a symlink — refusing to write: the backup copy would follow the link.              Replace it with a regular file (cp --remove-destination) and re-run.",
+            path.display()
+        );
+    }
     let existed = path.exists();
     if existed {
         let backup = backup_path(path);
