@@ -33,12 +33,12 @@ pub use registry::{ModelKind, lookup, onnx_filename, onnx_relative_path, resolve
 pub use runtime::{ensure_ort, set_code_embeddings, set_fts_only, set_ort_download_allowed};
 
 /// Get the models directory: `~/.local/share/cogz/models/` on Linux,
-/// `%LOCALAPPDATA%/cogz/models/` on Windows. Falls back to
-/// `.cogz/models` if no data directory is found.
+/// `%LOCALAPPDATA%/cogz/models/` on Windows, or `cogz/models` under the
+/// temp dir when the account has no home directory.
 pub fn models_dir() -> std::path::PathBuf {
-    if let Some(dir) = crate::paths::data_dir() {
-        dir.join("models")
-    } else {
-        std::path::PathBuf::from(".cogz/models")
-    }
+    // Never cwd-relative: that would put hundreds of MB inside the repo
+    // and load an ONNX Runtime library a cloned repo could ship.
+    crate::paths::data_dir()
+        .unwrap_or_else(|| std::env::temp_dir().join("cogz"))
+        .join("models")
 }

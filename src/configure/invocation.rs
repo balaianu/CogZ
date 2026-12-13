@@ -1,7 +1,8 @@
 //! How generated config invokes cogz: native binary path or
 //! pinned npx spec when running through the `@balaianu/cogz` npm shim.
 
-use super::{self_bin, shell_argv0};
+use super::commands::shell_argv0;
+use super::self_bin;
 
 /// How generated MCP entries and hook commands should invoke cogz.
 /// Native installs write the binary path directly. When cogz runs

@@ -287,13 +287,14 @@ CLI code uses `println!` for user-facing output.
   If a file approaches it, extract self-contained functions to a new
   module in the same directory. The `files/refs.rs` extraction from
   `files/sync.rs` is the reference pattern.
-- **Oversized legacy files are on a ratchet, not exempt.** 30 files
-  exceed 400 today; `scripts/file-size-baseline.txt` pins each at its
-  current size. They may only shrink — `scripts/check-file-size.sh`
-  fails the build on growth, on a new over-limit file, or on a stale
-  baseline entry (shrank below 400 → remove the line). When you touch
-  an oversized file, prefer extraction that moves it toward the
-  limit.
+- **Oversized legacy files are on a ratchet, not exempt.** Files in
+  `src/` and `tests/` that exceed 400 are listed in
+  `scripts/file-size-baseline.txt`, each pinned at its current size.
+  They may only shrink — `scripts/check-file-size.sh` fails the build
+  on growth, on a new over-limit file, on a file that shrank without
+  its baseline line being lowered to match, or on a stale entry
+  (shrank below 400 → remove the line). When you touch an oversized
+  file, prefer extraction that moves it toward the limit.
 
 ---
 
@@ -303,8 +304,8 @@ Dependabot and external PRs are verified locally before any remote
 merge — the global rule applies, with CogZ's gate made concrete:
 
 - Fetch the PR ref, merge into a local integration branch, run
-  `cargo build --release`, `cargo test`, `cargo clippy -- -D
-  warnings`, `cargo fmt --check`.
+  `cargo build --release`, `cargo test`, `cargo clippy
+  --all-targets -- -D warnings`, `cargo fmt --check`.
 - Merge only after all gates pass **and** the user approves. Remote
   CI green is not sufficient.
 - Major bumps (tree-sitter grammars, serde/toml, git2) get a
@@ -322,7 +323,7 @@ hygiene checks (file-size ratchet, docs drift) locally:
 
 - [ ] `cargo build --release` succeeds
 - [ ] `cargo test` passes (default, no models)
-- [ ] `cargo clippy -- -D warnings` passes
+- [ ] `cargo clippy --all-targets -- -D warnings` passes
 - [ ] `cargo fmt --check` passes
 - [ ] No integer entity IDs introduced (grep for `i64` in new code)
 - [ ] No direct DB writes outside `storage/` (file-first invariant)

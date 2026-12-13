@@ -2,7 +2,7 @@
 
 CogZ uses SQLite with WAL mode. The schema is versioned via `PRAGMA user_version`. Migrations are forward-only and idempotent.
 
-**Current schema version:** 7
+**Current schema version:** 10
 
 ## Tables
 
@@ -102,6 +102,8 @@ Key-value metadata store.
 | `key` | TEXT PRIMARY KEY | e.g. `last_indexed_commit` |
 | `value` | TEXT NOT NULL | e.g. git SHA |
 
+`split_identifiers` (`"1"`/`"0"`) records whether `search_terms` were derived with identifier splitting; `cogz index` and `reindex-bg` rewrite every row's `search_terms` when the configured value differs.
+
 ### `entity_access`
 
 Access tracking (derived, not in canonical files).
@@ -165,6 +167,19 @@ Map from `entity_id` to the vec0 `rowid` of its embedding row, per embedding spa
 
 Primary key `(entity_id, space)`. **Index:** `idx_vec_rowid_rowid` on `(space, vec_rowid)` — supports the rowid-subquery deletes.
 
+### `cochange`
+
+Commit-message terms paired with the entities each commit touched. Derived from git history by `cogz index`/`cogz reindex`; never written to canonical files.
+
+| Column | Type | Notes |
+|---|---|---|
+| `term` | TEXT NOT NULL | Normalized commit-message term |
+| `entity_id` | TEXT NOT NULL | Entity whose line range the commit's diff touched |
+| `commit_id` | TEXT NOT NULL | Commit hash |
+| `commit_ts` | INTEGER NOT NULL | Commit time (Unix seconds) for temporal filtering |
+
+Primary key `(term, entity_id, commit_id)`. **Indexes:** `idx_cochange_term` on `term`, `idx_cochange_entity_ts` on `(entity_id, commit_ts)`.
+
 ## Migrations
 
 Migrations are forward-only and idempotent. On a fresh database, all migrations run in order. On an existing database, only new migrations run. All migrations in one `run_migrations` call execute inside a single `BEGIN IMMEDIATE … COMMIT` transaction: the write lock is held before `user_version` is read, so concurrent openers can't race the version check, and a failed migration rolls back cleanly instead of leaving half-applied DDL.
@@ -209,7 +224,7 @@ Adds the `vec_rowid` table and backfills it from both vec0 tables — the only d
 
 ### v10 — `search_terms` FTS column
 
-Adds `entities.search_terms` (default `''`) and recreates `entities_fts` as a three-column FTS table — `(title, content, search_terms)` — with matching triggers and a full `rebuild`. When `index.split_identifiers` is enabled, `insert_entity`/`update_entity` derive camelCase/PascalCase/digit subtokens from the title into `search_terms`, closing the identifier tokenization gap (`verifyAuthToken` was previously a single opaque unicode61 token). Rows written while the flag is off keep `''`; `bm25` weights the column below title and content (`0.5`).
+Adds `entities.search_terms` (default `''`) and recreates `entities_fts` as a three-column FTS table — `(title, content, search_terms)` — with matching triggers and a full `rebuild`. When `index.split_identifiers` is enabled, `insert_entity`/`update_entity` derive camelCase/PascalCase/digit subtokens from the title into `search_terms`, closing the identifier tokenization gap (`verifyAuthToken` was previously a single opaque unicode61 token). Rows written while the flag is off keep `''`; `bm25` weights the column below title and content (`0.5`). The FTS rebuild is linear in content size: measured at 0.07 s for 2.9k entities (4.6 MB of content) and 2.0 s for 86k entities (138 MB). Hooks never run it inline — a `--hook-json` capture that finds a pending migration spawns `reindex-bg` and returns no output.
 
 ## Version checking
 

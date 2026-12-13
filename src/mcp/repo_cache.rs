@@ -8,10 +8,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use rmcp::ErrorData as McpError;
-
-use crate::mcp::errors::{mcp_internal_error, mcp_invalid_parameter};
-
 /// Maximum number of repos cached before LRU eviction kicks in.
 const MAX_CACHED_REPOS: usize = 8;
 
@@ -281,87 +277,7 @@ impl RepoCache {
     }
 }
 
-/// Open a repo: load config, open DB, get shared models.
-/// Called by the server when a cache miss occurs.
-pub fn open_repo(
-    canonical: &std::path::Path,
-    get_embedding_model: impl Fn(
-        crate::embed::ModelType,
-        &str,
-        usize,
-        u64,
-        u64,
-    ) -> Result<Arc<crate::embed::OnnxEmbeddingModel>, McpError>,
-    get_nli_model: impl Fn(&str, u64, u64) -> Result<Arc<crate::embed::OnnxNliModel>, McpError>,
-) -> Result<Arc<RepoState>, McpError> {
-    let cogz_dir = canonical.join(".cogz");
-    let config_path = cogz_dir.join("config.toml");
-    if !config_path.exists() {
-        return Err(mcp_invalid_parameter(&format!(
-            "No .cogz/ directory found in {}. Run `cogz init` first.",
-            canonical.display()
-        )));
-    }
-
-    let config = crate::config::load(&config_path)
-        .map_err(|e| mcp_internal_error("config", &e.to_string()))?;
-    crate::embed::set_ort_download_allowed(config.embedding.auto_download);
-    crate::embed::set_fts_only(config.embedding.force_fts_only);
-    crate::embed::set_code_embeddings(config.embedding.code_embeddings);
-    crate::storage::search_terms::set_split_identifiers(config.index.split_identifiers);
-
-    let db_path = crate::config::resolve_db_path(canonical, &config.storage.db_path)
-        .map_err(|e| mcp_internal_error("config", &e.to_string()))?;
-    if !db_path.exists() {
-        return Err(mcp_invalid_parameter(&format!(
-            "Database not found at {}. Run `cogz index` first.",
-            db_path.display()
-        )));
-    }
-
-    let storage = Arc::new(
-        crate::storage::Storage::open(&db_path, config.embedding.dimension)
-            .map_err(|e| mcp_internal_error("storage", &e.to_string()))?,
-    );
-
-    let query_model = get_embedding_model(
-        crate::embed::ModelType::Knowledge,
-        &config.embedding.knowledge_model,
-        config.embedding.dimension,
-        config.embedding.model_idle_ttl,
-        config.embedding.model_min_free_mb,
-    )?;
-    let code_model = get_embedding_model(
-        crate::embed::ModelType::Code,
-        &config.embedding.code_model,
-        config.embedding.dimension,
-        config.embedding.model_idle_ttl,
-        config.embedding.model_min_free_mb,
-    )?;
-    let nli_model = get_nli_model(
-        &config.embedding.nli_model,
-        config.embedding.model_idle_ttl,
-        config.embedding.model_min_free_mb,
-    )?;
-
-    let config_mtime = std::fs::metadata(&config_path)
-        .and_then(|m| m.modified())
-        .unwrap_or(SystemTime::UNIX_EPOCH);
-
-    Ok(Arc::new(RepoState {
-        storage,
-        config,
-        cogz_dir,
-        db_identity: file_identity(&db_path),
-        db_path,
-        query_model,
-        code_model,
-        nli_model,
-        config_mtime,
-    }))
-}
-
-/// Create a RepoState from pre-opened components (used by tests).
+/// Create a RepoState from pre-opened components.
 /// `db_path` is `Some` when the storage is file-backed — pass the
 /// path it was opened with so the staleness check can verify the
 /// file is still the same one. `None` for in-memory storage.

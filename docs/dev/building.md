@@ -71,7 +71,9 @@ Releases are triggered by pushing a tag. Before tagging:
 cargo check
 # 3. Write release notes at release-notes/vX.Y.Z.md — the workflow attaches
 #    them to the GitHub release via body_path
-# 4. Commit bump + lockfile + notes together (e.g. `release: bump to 0.6.5`)
+# 4. In CHANGELOG.md, turn [Unreleased] into [X.Y.Z] - date with a one-line
+#    summary pointing at the release notes, and start a new empty [Unreleased]
+# 5. Commit bump + lockfile + notes + changelog together (e.g. `release: bump to 0.6.5`)
 ```
 
 ```bash

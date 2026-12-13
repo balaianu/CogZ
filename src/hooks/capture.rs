@@ -12,10 +12,11 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::embed::{ModelType, NliModel, OnnxEmbeddingModel, OnnxNliModel};
+use crate::embed::NliModel;
 use crate::hooks::lifecycle::{
     LifecycleError, LifecycleEvent, LifecycleInput, handle_lifecycle_event,
 };
+use crate::hooks::payload::{HookStdinFields, parse_hook_payload, parse_hook_stdin};
 use crate::storage::Storage;
 
 /// Error during capture-event execution.
@@ -109,16 +110,24 @@ pub struct CaptureInput<'a> {
 /// - Skips ONNX model creation entirely (no model loading overhead).
 /// - Context assembly uses FTS-only search (fast, ~2s instead of ~40s).
 pub fn run_capture_event(input: &CaptureInput) -> Result<CaptureResult, CaptureError> {
+    run_capture_event_with(input, None)
+}
+
+/// Run a capture with `payload` standing in for the process stdin when
+/// given. Tests use it: their inherited stdin may never reach EOF.
+fn run_capture_event_with(
+    input: &CaptureInput,
+    payload: Option<&str>,
+) -> Result<CaptureResult, CaptureError> {
     let event = LifecycleEvent::parse(input.event_str)
         .ok_or_else(|| CaptureError::InvalidEvent(input.event_str.to_string()))?;
 
-    // When --hook-json is set, read stdin for hook payload fields.
-    // Agent hook systems (Devin, Claude Code) pass event data as JSON
-    // on stdin. We extract fields that weren't provided via CLI args.
-    let stdin = if input.hook_json {
-        parse_hook_stdin()
-    } else {
-        HookStdinFields::default()
+    // Agent hook systems pass event data as JSON on stdin; fields given
+    // as CLI args take precedence.
+    let stdin = match (input.hook_json, payload) {
+        (false, _) => HookStdinFields::default(),
+        (true, Some(raw)) => parse_hook_payload(raw, false),
+        (true, None) => parse_hook_stdin(),
     };
 
     let prompt = input.prompt.or(stdin.prompt.as_deref());
@@ -143,7 +152,6 @@ pub fn run_capture_event(input: &CaptureInput) -> Result<CaptureResult, CaptureE
     crate::embed::set_ort_download_allowed(config.embedding.auto_download);
     crate::embed::set_fts_only(config.embedding.force_fts_only);
     crate::embed::set_code_embeddings(config.embedding.code_embeddings);
-    crate::storage::search_terms::set_split_identifiers(config.index.split_identifiers);
     let db_path = crate::config::resolve_db_path(input.repo, &config.storage.db_path)?;
 
     if !db_path.exists() {
@@ -153,6 +161,14 @@ pub fn run_capture_event(input: &CaptureInput) -> Result<CaptureResult, CaptureE
         return Err(CaptureError::Config(crate::config::ConfigError::DbMissing(
             db_path.clone(),
         )));
+    }
+
+    // A pending schema migration (an FTS rebuild on a large repo) can
+    // outlast the hook's timeout: hand it to the background worker and
+    // skip this event rather than hold the agent up.
+    if input.hook_json && crate::storage::needs_migration(&db_path).unwrap_or(false) {
+        super::reindex::spawn_reindex_bg(input.repo, true);
+        return Ok(CaptureResult::empty(""));
     }
 
     let storage = Arc::new(Storage::open(&db_path, config.embedding.dimension)?);
@@ -170,45 +186,8 @@ pub fn run_capture_event(input: &CaptureInput) -> Result<CaptureResult, CaptureE
         None => prompt.map(|s| s.to_string()),
     };
 
-    // Create embedding models unless FTS-only mode is requested.
-    // FTS-only mode skips ONNX runtime initialization entirely,
-    // making hook calls fast (~2s vs ~40s with model loading).
-    // Models are lazy-loaded — creating the objects is cheap; the
-    // actual ONNX runtime loads on first embed call.
-    let (query_model, code_model, nli_model) = if input.fts_only {
-        (
-            OnnxEmbeddingModel::unavailable(),
-            OnnxEmbeddingModel::unavailable(),
-            None,
-        )
-    } else {
-        let models_dir = crate::embed::models_dir();
-        let nli = OnnxNliModel::with_resource_config(
-            &models_dir,
-            &config.embedding.nli_model,
-            config.embedding.model_idle_ttl,
-            config.embedding.model_min_free_mb,
-        );
-        (
-            OnnxEmbeddingModel::with_resource_config(
-                ModelType::Knowledge,
-                &models_dir,
-                config.embedding.dimension,
-                &config.embedding.knowledge_model,
-                config.embedding.model_idle_ttl,
-                config.embedding.model_min_free_mb,
-            ),
-            OnnxEmbeddingModel::with_resource_config(
-                ModelType::Code,
-                &models_dir,
-                config.embedding.dimension,
-                &config.embedding.code_model,
-                config.embedding.model_idle_ttl,
-                config.embedding.model_min_free_mb,
-            ),
-            Some(nli),
-        )
-    };
+    let (query_model, code_model, nli_model) =
+        super::capture_models::hook_models(&config, input.fts_only);
     let nli_ref: Option<&dyn NliModel> = nli_model.as_ref().map(|m| m as &dyn NliModel);
 
     let lifecycle_input = LifecycleInput {
@@ -217,6 +196,7 @@ pub fn run_capture_event(input: &CaptureInput) -> Result<CaptureResult, CaptureE
         tool_name,
         tool_result,
         file_path,
+        record_only: input.record_only,
     };
 
     let output = handle_lifecycle_event(
@@ -231,10 +211,10 @@ pub fn run_capture_event(input: &CaptureInput) -> Result<CaptureResult, CaptureE
 
     // Compose stdout text in the requested format — the caller
     // prints it, so the library stays pure for MCP and tests. A
-    // record-only call still runs the lifecycle (event record,
-    // consolidation, reindex) but emits nothing: compact firings
-    // whose native event cannot inject context would otherwise push
-    // an output shape the consumer's schema rejects.
+    // record-only call records the event but assembles no pack and
+    // emits nothing: compact firings whose native event cannot inject
+    // context would otherwise push an output shape the consumer's
+    // schema rejects.
     let emission = if input.record_only {
         String::new()
     } else if input.hook_json {
@@ -272,204 +252,6 @@ pub fn run_capture_event(input: &CaptureInput) -> Result<CaptureResult, CaptureE
         suggestion_count: output.suggestion_count,
         emission,
     })
-}
-
-/// Fields recovered from the agent's hook stdin payload.
-#[derive(Default)]
-struct HookStdinFields {
-    prompt: Option<String>,
-    tool_name: Option<String>,
-    tool_result: Option<String>,
-    file_path: Option<String>,
-    /// The consumer's own name for the firing event. Devin, Claude,
-    /// Codex, and Gemini all send `hook_event_name` on stdin; echoing
-    /// it back in `hookSpecificOutput` keeps the output under the
-    /// event's own schema when a native event is aliased to a
-    /// different lifecycle event (PostCompaction → session_start)
-    /// or uses names we do not map (Gemini's BeforeAgent).
-    hook_event_name: Option<String>,
-}
-
-/// Parse stdin for agent hook payload fields. Agent hook systems
-/// (Devin, Claude Code) pass event data as JSON on stdin. Extracts:
-/// - `prompt` (UserPromptSubmit)
-/// - `tool_name` (PreToolUse, PostToolUse, PermissionRequest)
-/// - `tool_response.output` or `tool_response.error` (PostToolUse)
-/// - `tool_input.file_path` (PostToolUse for edit/write tools)
-/// - `hook_event_name` (echoed back in hookSpecificOutput)
-///
-/// Returns the default (all-None) fields if stdin is empty or not
-/// valid JSON.
-fn parse_hook_stdin() -> HookStdinFields {
-    let mut stdin_buf = std::io::stdin();
-    let (bytes, capped) = read_stdin_capped(&mut stdin_buf);
-    if bytes.is_empty() {
-        return HookStdinFields::default();
-    }
-
-    let stdin = String::from_utf8_lossy(&bytes);
-    parse_hook_payload(&stdin, capped)
-}
-
-/// Read a hook payload into a byte buffer capped at 1 MiB. Returns
-/// (bytes, capped) — `capped` is true when the input exceeded the
-/// cap, in which case the remainder is drained to a sink so the
-/// writer's pipe doesn't break. Decoding happens once, at the
-/// caller: per-chunk `from_utf8_lossy` corrupts multi-byte
-/// characters that span a read boundary.
-fn read_stdin_capped(reader: &mut impl std::io::Read) -> (Vec<u8>, bool) {
-    const MAX_STDIN_BYTES: usize = 1024 * 1024;
-    let mut bytes = Vec::new();
-    let mut buf = vec![0u8; 8192];
-    loop {
-        let n = match reader.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(_) => break,
-        };
-        if bytes.len() + n > MAX_STDIN_BYTES {
-            let remaining = MAX_STDIN_BYTES - bytes.len();
-            bytes.extend_from_slice(&buf[..remaining]);
-            let _ = std::io::copy(reader, &mut std::io::sink());
-            return (bytes, true);
-        }
-        bytes.extend_from_slice(&buf[..n]);
-    }
-    (bytes, false)
-}
-
-/// Extract hook fields from a decoded payload. `capped` marks input
-/// that was cut at the read cap — a failed parse then falls back to
-/// recovering whichever complete string fields survived.
-fn parse_hook_payload(raw: &str, capped: bool) -> HookStdinFields {
-    let Ok(json) = serde_json::from_str::<serde_json::Value>(raw) else {
-        return extract_fields_from_truncated(raw, capped);
-    };
-
-    let prompt = json
-        .get("prompt")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
-
-    let tool_name = json
-        .get("tool_name")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
-
-    // PostToolUse: tool_response has { success, output, error }
-    let tool_result = json
-        .get("tool_response")
-        .and_then(|v| {
-            v.get("output")
-                .and_then(|o| o.as_str())
-                .map(|s| s.to_string())
-                .or_else(|| {
-                    v.get("error")
-                        .and_then(|e| e.as_str())
-                        .map(|s| s.to_string())
-                })
-        })
-        .or_else(|| {
-            // Copilot's snake_case payload sends `tool_result` as an
-            // object ({resultType, content/output}); accept a bare
-            // string too.
-            json.get("tool_result").and_then(|v| {
-                v.as_str().map(|s| s.to_string()).or_else(|| {
-                    v.get("output")
-                        .or_else(|| v.get("content"))
-                        .and_then(|c| c.as_str())
-                        .map(|s| s.to_string())
-                })
-            })
-        })
-        .or_else(|| {
-            // Cursor sends `tool_output` — a JSON-stringified string.
-            json.get("tool_output")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string())
-        });
-
-    // file_save: extract from tool_input.file_path (edit/write tools)
-    let file_path = json
-        .get("tool_input")
-        .and_then(|v| v.get("file_path"))
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string())
-        .or_else(|| {
-            json.get("file_path")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string())
-        });
-
-    let hook_event_name = json
-        .get("hook_event_name")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
-
-    HookStdinFields {
-        prompt,
-        tool_name,
-        tool_result,
-        file_path,
-        hook_event_name,
-    }
-}
-
-/// Recover fields from a stdin payload cut at the size cap. The tail
-/// — usually `tool_response.output` — ends mid-string, so a full
-/// parse fails. Scan for complete JSON string tokens and decode them
-/// through serde so escapes unmarshal correctly. Fields that didn't
-/// survive whole return None; the event still records prompt, tool
-/// name, and file path instead of dropping entirely.
-fn extract_fields_from_truncated(raw: &str, capped: bool) -> HookStdinFields {
-    if !capped {
-        return HookStdinFields::default();
-    }
-    let prompt = scan_json_string_field(raw, "prompt");
-    let tool_name = scan_json_string_field(raw, "tool_name");
-    let tool_result = scan_json_string_field(raw, "output")
-        .or_else(|| scan_json_string_field(raw, "error"))
-        .or_else(|| scan_json_string_field(raw, "content"))
-        .or_else(|| scan_json_string_field(raw, "tool_result"))
-        .or_else(|| scan_json_string_field(raw, "tool_output"));
-    let file_path = raw
-        .find("\"tool_input\"")
-        .and_then(|anchor| scan_json_string_field(&raw[anchor..], "file_path"))
-        .or_else(|| scan_json_string_field(raw, "file_path"));
-    let hook_event_name = scan_json_string_field(raw, "hook_event_name");
-    HookStdinFields {
-        prompt,
-        tool_name,
-        tool_result,
-        file_path,
-        hook_event_name,
-    }
-}
-
-/// Find `"key": "..."` and return the decoded string value, skipping
-/// key occurrences whose value is missing, non-string, or truncated.
-fn scan_json_string_field(raw: &str, key: &str) -> Option<String> {
-    let needle = format!("\"{key}\"");
-    for (idx, _) in raw.match_indices(&needle) {
-        let after = raw[idx + needle.len()..].trim_start();
-        let Some(after) = after.strip_prefix(':').map(str::trim_start) else {
-            continue;
-        };
-        if !after.starts_with('"') {
-            continue;
-        }
-        let mut escaped = false;
-        for (i, c) in after[1..].char_indices() {
-            if escaped {
-                escaped = false;
-            } else if c == '\\' {
-                escaped = true;
-            } else if c == '"' {
-                return serde_json::from_str::<String>(&after[..i + 2]).ok();
-            }
-        }
-    }
-    None
 }
 
 #[cfg(test)]

@@ -60,7 +60,7 @@ There is no automated coverage tool configured. Coverage is assessed by:
 GitHub Actions runs on every push and PR to `master` (`ci.yml`):
 
 1. `cargo fmt --check`
-2. `cargo clippy -- -D warnings`
+2. `cargo clippy --all-targets -- -D warnings`
 3. `cargo build --release`
 4. `cargo test`
 

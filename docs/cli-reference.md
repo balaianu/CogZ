@@ -22,7 +22,7 @@ cogz init [--repo <path>] [--local-only] [--configure <harnesses>] [--global]
 
 Write host-agent configuration so an agent picks up CogZ's MCP server and lifecycle hooks without hand-editing JSON. Merges into existing config files — other servers' entries and other tools' hooks are preserved, and for TOML (Codex) comments and formatting are kept — and writes a `<file>.cogz.bak` backup before overwriting an existing file. If `.cogz.bak` already exists, the backup goes to `<file>.cogz.bak.<timestamp>` instead of overwriting it. All writes are atomic (temp file + rename). Re-running is idempotent: a file that already matches is reported as already configured and left untouched.
 
-Generated hook commands and MCP `command` fields invoke the absolute path of the running binary (resolved via `current_exe`), not a bare `cogz` — hook runtimes and MCP spawners frequently run with a minimal `PATH`. When re-running against a config written by CogZ ≤0.6.3 (or hand-wired with a bare `cogz`), configure repairs the argv[0] in place: the command's flags and the file's other entries are preserved. Paths containing whitespace are double-quoted in hook command strings; MCP `command` fields carry the raw path.
+The argv[0] written depends on scope. Project files are meant to be committed, so their hook commands and MCP `command` fields invoke `cogz` from `PATH`; re-running repairs entries an earlier release wrote with this machine's absolute binary path. User-level files (`--global`) are machine-local and invoke the absolute path of the running binary (resolved via `current_exe`), because hook runtimes and MCP spawners frequently run with a minimal `PATH`; re-running repairs bare `cogz` entries there. Repairs change only argv[0]: the command's flags and the file's other entries are preserved. When `cogz` is not on the current `PATH`, a project-scope run says so and points to `--global`. In hook command strings, a path containing whitespace or shell-special characters is quoted as one shell word: single quotes on Unix (hooks run under `sh -c`), double quotes on Windows. Entries written with the older double-quote form are requoted on re-run rather than duplicated. MCP `command` fields carry the raw path.
 
 ```
 cogz configure <harnesses> [--repo <path>] [--global]
@@ -221,7 +221,7 @@ cogz capture-event <event_type> [--repo <path>] [--prompt <text>] [--prompt-file
 - `pre_tool_use` — records event only (audit trail)
 - `post_tool_use` — records event, resolves usage hits on delivered entities; may emit a write-back nudge in hook output when a fresh mined candidate exists
 - `file_save` — records event, triggers single-file code reindex and stale-knowledge flagging if the file is a source file; syncs `.cogz/` file if under `.cogz/`; may emit nudges/drift notices in hook output
-- `session_end` — records event, runs consolidation (promotion + merge), counts mined candidates; may emit notices in hook output
+- `session_end` — records event, runs consolidation (promotion; merge only when the NLI model is loaded, which generated `--fts-only` hooks skip), counts mined candidates; may emit notices in hook output
 - `stop` — records event, no side effects
 
 See [Hooks](integration/hooks.md) for hook configuration examples.
@@ -259,13 +259,14 @@ Remove broken cache files (`.incomplete` files >1h old, empty `refs/main`). Safe
 Health check — DB integrity, model availability, policy violations.
 
 ```
-cogz doctor [--repo <path>] [--prune-observations] [--confirm] [--verify <mode>]
+cogz doctor [--repo <path>] [--prune-observations] [--purge-telemetry] [--confirm] [--verify <mode>]
 ```
 
 **Flags:**
 - `--repo <path>` — repository root (default: `.`)
 - `--prune-observations` — report prunable observations (dry-run)
-- `--confirm` — confirm pruning (deletes content, creates tombstones). Only prunes `rejected` and `superseded` observations older than `retention.observation_prune_after_days`.
+- `--purge-telemetry` — report telemetry row counts (dry-run); see [Hooks](integration/hooks.md) for what is kept.
+- `--confirm` — apply `--prune-observations` (deletes content, creates tombstones; only `rejected` and `superseded` observations older than `retention.observation_prune_after_days`) and/or `--purge-telemetry`. Passing both flags runs both.
 - `--verify <mode>` — run batch verification after the checks (`drifted`, `stale`, `unverified`, or `all`); same engine and output as `cogz verify --<mode>`.
 
 **Checks performed:**

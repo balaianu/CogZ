@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/balaianu/CogZ/actions/workflows/ci.yml/badge.svg)](https://github.com/balaianu/CogZ/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
-[![Rust](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](https://www.rust-lang.org/)
+[![Rust](https://img.shields.io/badge/rust-1.89%2B-orange.svg)](https://www.rust-lang.org/)
 [![Version](https://img.shields.io/github/v/release/balaianu/CogZ)](https://github.com/balaianu/CogZ/releases)
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/balaianu/CogZ/badge)](https://scorecard.dev/viewer/?uri=github.com/balaianu/CogZ)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/15167/badge)](https://www.bestpractices.dev/projects/15167)
@@ -129,6 +129,14 @@ cogz index
 cd ~/your-project
 npx @balaianu/cogz init --configure auto
 npx @balaianu/cogz index
+```
+
+The installers and `cogz update` check each download against the release's `SHA256SUMS`. Release binaries and `SHA256SUMS` also carry GitHub build-provenance attestations (container images do too, starting with the first release after 0.6.13). To verify that a file was built by this repository's release workflow:
+
+```bash
+gh attestation verify cogz-x86_64-unknown-linux-gnu --repo balaianu/CogZ
+gh attestation verify oci://ghcr.io/balaianu/cogz:latest --repo balaianu/CogZ
+```
 ```
 
 See [Getting Started](docs/getting-started.md) for the mental model and a complete walkthrough.

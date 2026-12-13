@@ -2,7 +2,8 @@
 # File-size ratchet. The AGENTS.md target is 400 lines per source
 # file; legacy files already exceed it. Instead of a mass split,
 # the baseline freezes each oversized file at its current size:
-# oversized files may only shrink, and no new file may exceed 400.
+# oversized files may only shrink (and the baseline follows them
+# down), and no new file may exceed 400. Covers src/ and tests/.
 # Portable to bash 3.2 (macOS) — aggregation lives in awk.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -11,7 +12,7 @@ LIMIT=400
 BASELINE=scripts/file-size-baseline.txt
 
 # shellcheck disable=SC2016
-find src -name '*.rs' -print0 | xargs -0 wc -l | awk \
+find src tests -name '*.rs' -print0 | xargs -0 wc -l | awk \
     -v baseline="$BASELINE" -v limit="$LIMIT" '
 BEGIN {
     n = 0
@@ -31,6 +32,9 @@ $2 == "total" { next }
             fail = 1
         } else if (size <= limit) {
             printf "STALE: %s no longer exceeds %d (now %d) — remove its line from %s\n", path, limit, size, baseline
+            fail = 1
+        } else if (size < bsize[path]) {
+            printf "SHRUNK: %s is %d lines (baseline %d) — lower its line in %s so the headroom cannot be regrown\n", path, size, bsize[path], baseline
             fail = 1
         }
     } else if (size > limit) {

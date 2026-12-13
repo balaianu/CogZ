@@ -114,6 +114,8 @@ tier0_rules = 3
 
 If you change `dimension`, you must also change both `code_model` and `knowledge_model` to models with matching dimensions. Config validation cross-references the registry and rejects mismatches at startup.
 
+A model ID that is not in the built-in registry is still allowed, since custom models are supported, but `cogz index` prints a notice before downloading it and `cogz doctor` lists it. Because `config.toml` is usually committed, a team member can change which repository models are fetched from; review custom model repos before trusting them.
+
 ### `[search]`
 
 | Field | Type | Default | Description |
@@ -168,7 +170,7 @@ If you change `dimension`, you must also change both `code_model` and `knowledge
 | `allow` | array of strings | `[]` | Glob patterns for files to index despite being gitignored. Patterns are relative to repo root (`*`, `**`, `?`, `[abc]`). |
 | `deny` | array of strings | `[]` | Glob patterns for files to exclude from indexing even if not gitignored. Use cases: vendored code, generated files. Allow takes precedence over deny. |
 | `max_file_bytes` | u64 | `1048576` | Maximum source file size in bytes. Larger files are skipped before reading (size checked via metadata, never loaded) and recorded as permanent skips — they do not pin the incremental baseline. |
-| `split_identifiers` | bool | `false` | Split camelCase/PascalCase identifiers in entity titles into subtokens indexed as a third FTS column (`search_terms`), so "auth" matches `verifyAuthToken`. Populated at write time — run `cogz index` after enabling. |
+| `split_identifiers` | bool | `false` | Split camelCase/PascalCase identifiers in entity titles into subtokens indexed as a third FTS column (`search_terms`), so "auth" matches `verifyAuthToken`. Recorded per database: run `cogz index` after changing it to rewrite the terms of every existing entity (writes from hooks and MCP follow the setting the database last indexed with). |
 
 ### `[retention]`
 
@@ -191,6 +193,14 @@ If you change `dimension`, you must also change both `code_model` and `knowledge
 | `escalation_max_hops` | usize | `3` | Graph expansion hops in escalation mode. |
 | `tiered_push` | bool | `true` | Tiered push: task/escalation packs carry Tier-0 orientation (identity + top rules) and gate Tier-1 search content on retrieval confidence. Off → pre-tiering pack behavior. |
 | `tier0_rules` | usize | `3` | Number of top-scored rules in a task/escalation pack's Tier-0 baseline. |
+
+## Environment variables
+
+| Variable | Effect |
+|---|---|
+| `RUST_LOG` | Diagnostic log level on stderr (default `warn`). |
+| `ORT_DYLIB_PATH` | Load ONNX Runtime from this library instead of the managed copy. |
+| `COGZ_GIT_TRUST_ALL_OWNERS` | `1` disables libgit2's repository-owner (`safe.directory`) check. The container image sets it, because its `cogz` user rarely owns the mounted repository; without it, co-change mining, git-diff reindex and rule provenance silently find no history. Leave it unset on shared multi-user hosts. |
 
 ## Validation
 

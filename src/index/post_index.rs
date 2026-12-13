@@ -386,3 +386,7 @@ pub fn post_index_pass(storage: &Storage, cogz_dir: &Path) -> PostIndexStats {
 #[cfg(test)]
 #[path = "post_index_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "post_index_record_tests.rs"]
+mod record_tests;

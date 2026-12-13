@@ -11,6 +11,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --shell /usr/sbin/nologin cogz
 # git is intentionally absent — co-change mining uses git2 (libgit2).
+# The cogz user rarely owns the mounted repo; skip libgit2's owner check.
+ENV COGZ_GIT_TRUST_ALL_OWNERS=1
 USER cogz
 COPY --from=build /app/target/release/cogz /usr/local/bin/cogz
 ENTRYPOINT ["cogz", "mcp-stdio"]

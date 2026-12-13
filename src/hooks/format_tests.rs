@@ -123,10 +123,21 @@ fn rule_section_shows_provenance_when_available() {
             commit: "abc1234".to_string(),
             author: "Andrei".to_string(),
             date: "2026-10-14".to_string(),
+            uncommitted: false,
         },
     );
     let text = format_context_pack(&pack, &provenance);
     assert!(text.contains("last change: Andrei in abc1234 (2026-10-14)"));
+
+    provenance
+        .get_mut(".cogz/knowledge/section-0.md")
+        .unwrap()
+        .uncommitted = true;
+    let text = format_context_pack(&pack, &provenance);
+    assert!(
+        text.contains("last change: uncommitted (unreviewed)"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -180,4 +191,37 @@ fn hook_event_name_echoes_consumer_name() {
         json["hookSpecificOutput"]["hookEventName"],
         "UserPromptSubmit"
     );
+}
+
+#[test]
+fn hook_output_attributes_committed_rule_files() {
+    // Rule sections carry .cogz-relative paths (`rules/x.md`) while git
+    // tracks `.cogz/rules/x.md`; provenance must bridge the two.
+    let dir = tempfile::tempdir().unwrap();
+    let repo = git2::Repository::init(dir.path()).unwrap();
+    std::fs::create_dir_all(dir.path().join(".cogz/rules")).unwrap();
+    std::fs::write(dir.path().join(".cogz/rules/no-unwrap.md"), "rule").unwrap();
+    let mut index = repo.index().unwrap();
+    index
+        .add_path(Path::new(".cogz/rules/no-unwrap.md"))
+        .unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let sig = git2::Signature::now("Rule Author", "r@example.com").unwrap();
+    repo.commit(Some("HEAD"), &sig, &sig, "add rule", &tree, &[])
+        .unwrap();
+
+    let mut pack = pack_with_drift(&[0]);
+    pack.sections[0].source = "rule".to_string();
+    pack.sections[0].file_path = Some("rules/no-unwrap.md".to_string());
+    let out = hook_json(
+        &LifecycleEvent::PromptSubmit,
+        Some(&pack),
+        None,
+        None,
+        HookFormat::Claude,
+        Some(dir.path()),
+        None,
+    );
+    assert!(out.contains("last change: Rule Author in"), "{out}");
 }

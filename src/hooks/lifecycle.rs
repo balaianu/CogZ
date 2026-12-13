@@ -88,6 +88,8 @@ pub struct LifecycleInput<'a> {
     pub tool_name: Option<&'a str>,
     pub tool_result: Option<&'a str>,
     pub file_path: Option<&'a str>,
+    /// Record the event without assembling or delivering a pack.
+    pub record_only: bool,
 }
 
 /// Result of handling a lifecycle event.
@@ -210,8 +212,10 @@ pub fn handle_lifecycle_event(
     // deliveries that the agent never touched become misses. The
     // delivery window is pack-to-pack (or pack-to-session-end), which
     // is the honest unit of "did the agent use what we gave it".
+    // Record-only firings (compaction) inject nothing, so they must not
+    // close pending deliveries or log a pack the agent never received.
     let mut context_pack = match input.event {
-        LifecycleEvent::SessionStart | LifecycleEvent::PromptSubmit => {
+        LifecycleEvent::SessionStart | LifecycleEvent::PromptSubmit if !input.record_only => {
             {
                 let conn = storage.conn();
                 // Resolve hits before the new pack boundary closes them:
@@ -247,7 +251,7 @@ pub fn handle_lifecycle_event(
                 Ok(Ok(pack)) => {
                     {
                         let conn = storage.conn();
-                        let entries = delivered_entries(&pack);
+                        let entries = super::pack_record::delivered_entries(&pack);
                         if let Some(delivery_id) = with_busy_retry("record delivery", || {
                             crate::storage::usage::record_delivery(
                                 &conn,
@@ -266,23 +270,7 @@ pub fn handle_lifecycle_event(
                         // Persist pack metadata onto the event so pack shape
                         // (size, pointer count) is analyzable later.
                         if let Some(eid) = event_id {
-                            let meta = serde_json::json!({
-                                "pack": {
-                                    "size_tokens": pack.metadata.size_tokens,
-                                    "sections": pack.sections.len(),
-                                    "pointers": pack.metadata.pointer_ids.len(),
-                                    "search_mode": pack.metadata.search_mode,
-                                    "signals": pack.metadata.signals.as_ref().map(|s| {
-                                        serde_json::json!({
-                                            "code_strength": s.code_strength,
-                                            "code_gradient": s.code_gradient,
-                                            "knowledge_strength": s.knowledge_strength,
-                                            "knowledge_gradient": s.knowledge_gradient,
-                                            "answer_coverage": s.answer_coverage,
-                                        })
-                                    }),
-                                }
-                            });
+                            let meta = super::pack_record::pack_event_meta(&pack);
                             with_busy_retry("annotate event", || {
                                 events::annotate_event(&conn, eid, &meta)
                             });
@@ -751,24 +739,6 @@ fn scoped_rules_pack(
             signals: None,
         },
     })
-}
-
-/// The (entity_id, tier) pairs a pack delivered: each section's own
-/// tier plus every entity listed in the pointer index as `Pointer`.
-fn delivered_entries(pack: &ContextPack) -> Vec<(String, crate::storage::usage::DeliveryTier)> {
-    use crate::storage::usage::DeliveryTier;
-    let mut entries: Vec<(String, DeliveryTier)> = pack
-        .sections
-        .iter()
-        .map(|s| (s.entity_id.clone(), s.tier))
-        .collect();
-    entries.extend(
-        pack.metadata
-            .pointer_ids
-            .iter()
-            .map(|id| (id.clone(), DeliveryTier::Pointer)),
-    );
-    entries
 }
 
 /// Entities the agent touched in a tool call. Attribution is

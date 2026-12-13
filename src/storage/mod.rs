@@ -10,6 +10,7 @@ pub mod edges;
 pub mod embeddings;
 pub mod events;
 pub mod graph;
+pub mod graph_orphans;
 pub mod graph_queries;
 pub mod mining;
 pub mod mining_signals;
@@ -129,6 +130,15 @@ pub struct Storage {
     conn: Mutex<Connection>,
     file_mutex: Mutex<()>,
     lock_file: Option<std::fs::File>,
+}
+
+/// Whether opening `path` would run schema migrations. Reads
+/// `user_version` on a read-only connection, so it never waits on or
+/// takes the write lock a running migration holds.
+pub fn needs_migration(path: &Path) -> Result<bool, StorageError> {
+    let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let version: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    Ok(version < schema::SCHEMA_VERSION)
 }
 
 impl Storage {

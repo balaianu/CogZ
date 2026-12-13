@@ -1,5 +1,4 @@
 use super::*;
-use crate::files::frontmatter::FmValue;
 use crate::files::{EntityFile, FileEntityType, write_entity_file};
 use crate::index::drift_test_support::*;
 use crate::storage;
@@ -297,36 +296,6 @@ fn post_index_pass_repairs_dropped_reference_edges() {
             .map(String::as_str),
         Some("h1")
     );
-}
-
-#[test]
-fn stamping_skips_record_entities() {
-    let (_d, storage, _cogz) = setup();
-    let code_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-    {
-        let conn = storage.conn();
-        insert_entity(&conn, &make_code(code_id, "hash1")).unwrap();
-    }
-
-    // Observation (record by default) gets no provenance stamps.
-    let mut obs = EntityFile::new("saw it", FileEntityType::Observation, "content");
-    obs.references = vec![code_id.to_string()];
-    let n = {
-        let conn = storage.conn();
-        stamp_new_reference_hashes(&conn, &mut obs)
-    };
-    assert_eq!(n, 0);
-    assert!(obs.frontmatter.get("verified_against").is_none());
-
-    // Explicit living override on an observation restores stamping.
-    obs.frontmatter
-        .insert("volatility", FmValue::String("living".to_string()));
-    let n = {
-        let conn = storage.conn();
-        stamp_new_reference_hashes(&conn, &mut obs)
-    };
-    assert_eq!(n, 1);
-    assert!(obs.frontmatter.get("verified_against").is_some());
 }
 
 #[test]

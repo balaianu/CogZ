@@ -66,110 +66,97 @@ impl std::fmt::Display for SecretKind {
 struct Pattern {
     kind: SecretKind,
     regex: regex::Regex,
+    /// Extra check on a regex match; `None` accepts every match.
+    confirm: Option<fn(&str) -> bool>,
+}
+
+impl Pattern {
+    fn new(kind: SecretKind, regex: &str) -> Self {
+        Self {
+            kind,
+            regex: regex::Regex::new(regex).expect("valid regex"),
+            confirm: None,
+        }
+    }
+
+    fn accepts(&self, matched: &str) -> bool {
+        self.confirm.is_none_or(|confirm| confirm(matched))
+    }
+}
+
+/// An env-style value reads as a credential only when it carries a
+/// digit or an uppercase letter: `SORT_KEY=created_at` is a setting,
+/// `API_TOKEN=abcdefgh1234` is not.
+fn credential_like_value(matched: &str) -> bool {
+    let value = matched.rsplit('=').next().unwrap_or("");
+    value
+        .chars()
+        .any(|c| c.is_ascii_digit() || c.is_ascii_uppercase())
 }
 
 static PATTERNS: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
     vec![
         // PEM private keys (RSA, EC, OpenSSH, PGP, etc.)
-        Pattern {
-            kind: SecretKind::PrivateKey,
-            regex: regex::Regex::new(
-                r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----",
-            )
-            .expect("valid regex"),
-        },
+        Pattern::new(
+            SecretKind::PrivateKey,
+            r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----",
+        ),
         // GitHub tokens: ghp_, gho_, ghu_, ghs_, ghr_ + 36+ chars
-        Pattern {
-            kind: SecretKind::GithubToken,
-            regex: regex::Regex::new(r"gh[pousr]_[A-Za-z0-9]{36,}").expect("valid regex"),
-        },
+        Pattern::new(SecretKind::GithubToken, r"gh[pousr]_[A-Za-z0-9]{36,}"),
         // AWS access key IDs: AKIA + 16 chars
-        Pattern {
-            kind: SecretKind::AwsAccessKey,
-            regex: regex::Regex::new(r"AKIA[0-9A-Z]{16}").expect("valid regex"),
-        },
+        Pattern::new(SecretKind::AwsAccessKey, r"AKIA[0-9A-Z]{16}"),
         // Slack tokens: xox[baprs]- + 10+ chars
-        Pattern {
-            kind: SecretKind::SlackToken,
-            regex: regex::Regex::new(r"xox[baprs]-[A-Za-z0-9-]{10,}").expect("valid regex"),
-        },
+        Pattern::new(SecretKind::SlackToken, r"xox[baprs]-[A-Za-z0-9-]{10,}"),
         // OpenAI API keys: sk- + 20+ chars (project keys sk-proj-, classic sk-)
-        Pattern {
-            kind: SecretKind::OpenAiKey,
-            regex: regex::Regex::new(r"sk-(?:proj-)?[A-Za-z0-9]{20,}").expect("valid regex"),
-        },
+        Pattern::new(SecretKind::OpenAiKey, r"sk-(?:proj-)?[A-Za-z0-9]{20,}"),
         // Anthropic API keys: sk-ant- + 30+ chars
-        Pattern {
-            kind: SecretKind::AnthropicKey,
-            regex: regex::Regex::new(r"sk-ant-[A-Za-z0-9_-]{30,}").expect("valid regex"),
-        },
+        Pattern::new(SecretKind::AnthropicKey, r"sk-ant-[A-Za-z0-9_-]{30,}"),
         // Generic credential assignment:
         // (password|passwd|pwd|secret|api_key|apikey|api-key|token|access_key)
         // optionally quoted, followed by = or : then a quoted string of 8+ chars.
         // Handles JSON ("password": "x"), YAML (password: "x"), and env (api_key="x").
-        Pattern {
-            kind: SecretKind::GenericCredential,
-            regex: regex::Regex::new(
-                r#"(?i)(?:password|passwd|pwd|secret|api[_-]?key|token|access[_-]?key)["']?\s*[:=]\s*["'][^"']{8,}["']"#,
-            )
-            .expect("valid regex"),
-        },
+        Pattern::new(
+            SecretKind::GenericCredential,
+            r#"(?i)(?:password|passwd|pwd|secret|api[_-]?key|token|access[_-]?key)["']?\s*[:=]\s*["'][^"']{8,}["']"#,
+        ),
         // GitHub fine-grained PATs: github_pat_ + 80+ chars
-        Pattern {
-            kind: SecretKind::GithubToken,
-            regex: regex::Regex::new(r"github_pat_[A-Za-z0-9_]{80,}").expect("valid regex"),
-        },
+        Pattern::new(SecretKind::GithubToken, r"github_pat_[A-Za-z0-9_]{80,}"),
         // GitLab PATs: glpat- + 20+ chars
-        Pattern {
-            kind: SecretKind::GitlabToken,
-            regex: regex::Regex::new(r"glpat-[A-Za-z0-9_-]{20,}").expect("valid regex"),
-        },
+        Pattern::new(SecretKind::GitlabToken, r"glpat-[A-Za-z0-9_-]{20,}"),
         // HuggingFace tokens: hf_ + 30+ alphanumerics
-        Pattern {
-            kind: SecretKind::HuggingFaceToken,
-            regex: regex::Regex::new(r"hf_[A-Za-z0-9]{30,}").expect("valid regex"),
-        },
+        Pattern::new(SecretKind::HuggingFaceToken, r"hf_[A-Za-z0-9]{30,}"),
         // Google API keys: AIza + 35 chars
-        Pattern {
-            kind: SecretKind::GoogleApiKey,
-            regex: regex::Regex::new(r"AIza[0-9A-Za-z_-]{35}").expect("valid regex"),
-        },
+        Pattern::new(SecretKind::GoogleApiKey, r"AIza[0-9A-Za-z_-]{35}"),
         // Stripe live keys: sk_live_/rk_live_ + 20+ chars
-        Pattern {
-            kind: SecretKind::StripeKey,
-            regex: regex::Regex::new(r"(?:sk|rk)_live_[A-Za-z0-9]{20,}").expect("valid regex"),
-        },
+        Pattern::new(SecretKind::StripeKey, r"(?:sk|rk)_live_[A-Za-z0-9]{20,}"),
         // AWS session/temporary key IDs: ASIA + 16 chars
-        Pattern {
-            kind: SecretKind::AwsAccessKey,
-            regex: regex::Regex::new(r"ASIA[0-9A-Z]{16}").expect("valid regex"),
-        },
+        Pattern::new(SecretKind::AwsAccessKey, r"ASIA[0-9A-Z]{16}"),
         // JWTs: header.payload. — a bearer token is a credential even
         // when its signature segment is missing.
-        Pattern {
-            kind: SecretKind::Jwt,
-            regex: regex::Regex::new(r"eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.").expect("valid regex"),
-        },
+        Pattern::new(SecretKind::Jwt, r"eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\."),
         // Credentials embedded in URIs: scheme://user:pass@host
-        Pattern {
-            kind: SecretKind::CredentialInUri,
-            regex: regex::Regex::new(r"[a-z]+://[^\s:/]+:[^\s@]+@").expect("valid regex"),
-        },
+        // The userinfo must end before the first `/`: a port followed
+        // by a path containing `@` (`host:5173/@vite/client`) is not
+        // a credential.
+        Pattern::new(
+            SecretKind::CredentialInUri,
+            r"[a-z][a-z0-9+.-]*://[^\s:/@]+:[^\s/@]+@",
+        ),
         // Encrypted PEM blocks — the ciphertext is sensitive even
         // without the passphrase.
-        Pattern {
-            kind: SecretKind::PrivateKey,
-            regex: regex::Regex::new(r"-----BEGIN ENCRYPTED PRIVATE KEY-----").expect("valid regex"),
-        },
+        Pattern::new(
+            SecretKind::PrivateKey,
+            r"-----BEGIN ENCRYPTED PRIVATE KEY-----",
+        ),
         // Env-file-style assignments with unquoted values: API_KEY=x
         // at line start. The value must start and stay unquoted —
         // [^\s"'] keeps KEY = "x" in the quoted-pattern lane instead.
         Pattern {
-            kind: SecretKind::GenericCredential,
-            regex: regex::Regex::new(
+            confirm: Some(credential_like_value),
+            ..Pattern::new(
+                SecretKind::GenericCredential,
                 r#"(?m)^\s*[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)\s*=\s*[^\s"']{8,}"#,
             )
-            .expect("valid regex"),
         },
     ]
 });
@@ -183,7 +170,11 @@ static PATTERNS: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
 pub fn scan_content(title: &str, body: &str) -> Option<ScanResult> {
     let combined = format!("{}\n{}", title, body);
     for pattern in PATTERNS.iter() {
-        if let Some(m) = pattern.regex.find(&combined) {
+        if let Some(m) = pattern
+            .regex
+            .find_iter(&combined)
+            .find(|m| pattern.accepts(m.as_str()))
+        {
             let preview = m.as_str().chars().take(4).collect();
             return Some(ScanResult {
                 kind: pattern.kind,
@@ -204,7 +195,13 @@ pub fn redact_secrets(text: &str) -> String {
     for pattern in PATTERNS.iter() {
         out = pattern
             .regex
-            .replace_all(&out, format!("[redacted: {}]", pattern.kind))
+            .replace_all(&out, |c: &regex::Captures| {
+                if pattern.accepts(&c[0]) {
+                    format!("[redacted: {}]", pattern.kind)
+                } else {
+                    c[0].to_string()
+                }
+            })
             .into_owned();
     }
     out
