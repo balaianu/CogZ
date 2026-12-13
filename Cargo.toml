@@ -26,7 +26,7 @@ hf-hub = { version = "1.0", features = ["blocking"] }
 reqwest = "0.13"
 
 # MCP server
-rmcp = { version = "=3.11.0", features = ["transport-io"] }
+rmcp = { version = "=3.12.1", features = ["transport-io"] }
 # exact-pinned as a unit with rmcp: upstream requires macros with a floating
 # caret but the macro generates code against library internals — a fresh
 # resolution pairing rmcp 3.11.0 with macros 3.12+ fails to compile
@@ -91,7 +91,7 @@ windows-sys = { version = "0.61", features = [
 
 [dev-dependencies]
 pretty_assertions = "1"
-rmcp = { version = "=3.11.0", features = ["transport-io", "client"] }
+rmcp = { version = "=3.12.1", features = ["transport-io", "client"] }
 
 [profile.release]
 opt-level = 3

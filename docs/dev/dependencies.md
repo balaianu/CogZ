@@ -40,8 +40,8 @@ CogZ's dependency policy and pinned versions. New dependencies must follow the r
 
 | Crate | Version | Purpose |
 |---|---|---|
-| `rmcp` | `=3.11.0` (transport-io) | MCP protocol implementation (exact pin — API stability) |
-| `rmcp-macros` | `=3.11.0` | Exact-pinned as a unit with rmcp — unused in code, constrains transitive resolution (see build decisions) |
+| `rmcp` | `=3.12.1` (transport-io) | MCP protocol implementation (exact pin — API stability) |
+| `rmcp-macros` | `=3.12.1` | Exact-pinned as a unit with rmcp — unused in code, constrains transitive resolution (see build decisions) |
 | `tokio` | `1` (rt, macros, io-util, sync) | Async runtime for MCP server |
 | `schemars` | `1` | JSON Schema generation for MCP tool parameters |
 
@@ -113,7 +113,7 @@ CogZ's dependency policy and pinned versions. New dependencies must follow the r
 |---|---|---|
 | `pretty_assertions` | `1` | Readable assertion failures |
 | `filetime` | `0.2` | File modification time in tests |
-| `rmcp` | `=3.11.0` (transport-io, client) | MCP client for subprocess tests |
+| `rmcp` | `=3.12.1` (transport-io, client) | MCP client for subprocess tests |
 
 ## Build decisions
 
