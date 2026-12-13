@@ -32,7 +32,7 @@ rmcp = { version = "=3.11.0", features = ["transport-io"] }
 # resolution pairing rmcp 3.11.0 with macros 3.12+ fails to compile
 # (reject_cursor, CI red 2026-12-08). unused in code; exists to constrain
 # transitive resolution.
-rmcp-macros = "=3.11.0"
+rmcp-macros = "=3.12.1"
 tokio = { version = "1", features = ["rt", "macros", "io-util", "sync"] }
 schemars = "1"
 
