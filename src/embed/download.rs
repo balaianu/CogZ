@@ -256,9 +256,9 @@ mod tests {
         fs::write(&incomplete, b"partial data").unwrap();
 
         // Set modification time to 2 hours ago
-        let old_time =
-            filetime::FileTime::from_system_time(SystemTime::now() - Duration::from_secs(7200));
-        filetime::set_file_mtime(&incomplete, old_time).unwrap();
+        let old_time = SystemTime::now() - Duration::from_secs(7200);
+        let times = std::fs::FileTimes::new().set_modified(old_time);
+        std::fs::set_times(&incomplete, times).unwrap();
 
         let removed = clean_broken_cache(dir.path());
         assert_eq!(removed, 1);

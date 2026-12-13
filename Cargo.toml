@@ -91,7 +91,6 @@ windows-sys = { version = "0.61", features = [
 
 [dev-dependencies]
 pretty_assertions = "1"
-filetime = "0.2"
 rmcp = { version = "=3.11.0", features = ["transport-io", "client"] }
 
 [profile.release]
