@@ -41,6 +41,12 @@ impl Invocation {
         self.npm
     }
 
+    /// The pinned npm spec for npm invocations — the token configure
+    /// refreshes in existing shim entries when versions move.
+    pub(super) fn npm_pinspec(&self) -> &str {
+        &self.prefix[1]
+    }
+
     /// MCP args array with the invocation prefix applied —
     /// `args_tail(["mcp-stdio"])` is the full server entry args.
     pub(super) fn args_tail(&self, tail: &[&str]) -> Vec<String> {
@@ -83,7 +89,44 @@ impl From<String> for Invocation {
 /// install and writes the resolved exe path.
 pub fn invocation() -> Invocation {
     match std::env::var("COGZ_NPM_PINSPEC") {
-        Ok(p) if !p.is_empty() && !p.chars().any(char::is_whitespace) => Invocation::npm(p),
+        Ok(p) if valid_pinspec(&p) => Invocation::npm(p),
         _ => Invocation::native(self_bin()),
+    }
+}
+
+/// npm package spec charset: alphanumerics plus `@/.-_` — everything
+/// a registry spec legitimately uses. Anything else (whitespace,
+/// shell metacharacters) is not a pinspec but an attempt to smuggle
+/// shell syntax into every generated hook command, and falls back to
+/// the native path instead.
+fn valid_pinspec(p: &str) -> bool {
+    !p.is_empty()
+        && p.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '@' | '/' | '.' | '-' | '_'))
+}
+
+#[cfg(test)]
+mod pinspec_tests {
+    #[test]
+    fn pinspec_charset_validation() {
+        for good in [
+            "@balaianu/cogz@1.2.3",
+            "@balaianu/cogz",
+            "cogz@0.6.13-beta.1",
+        ] {
+            assert!(super::valid_pinspec(good), "{good}");
+        }
+        for bad in [
+            "",
+            "x y",
+            "x;rm -rf /",
+            "x$(id)",
+            "x`id`",
+            "x|cat",
+            "x&y",
+            "x'y",
+        ] {
+            assert!(!super::valid_pinspec(bad), "{bad}");
+        }
     }
 }

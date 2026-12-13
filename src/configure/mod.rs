@@ -21,6 +21,7 @@ mod commands;
 mod harnesses;
 mod hook_payloads;
 mod invocation;
+mod rewrite;
 
 use apply::apply;
 use commands::{command_key, is_cogz_server, is_cogz_server_table};

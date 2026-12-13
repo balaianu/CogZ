@@ -246,3 +246,116 @@ fn invocation_env_switches_shape() {
     let native = invocation();
     assert!(!native.is_npm());
 }
+
+#[test]
+fn native_upgrade_writes_raw_path_with_spaces_into_mcp_scalars() {
+    // A binary path with spaces is shell-quoted for hook command
+    // strings but must stay RAW in MCP command scalars — those spawn
+    // without a shell, so baked-in quotes corrupt the executable name.
+    let (repo, home) = dirs();
+    // Seed a portable-shaped entry by hand — as an older or
+    // project-scope install would have written it.
+    let devin_dir = home.path().join(".config/devin");
+    fs::create_dir_all(&devin_dir).unwrap();
+    fs::write(
+        devin_dir.join("mcp_config.json"),
+        r#"{"mcpServers": {"cogz": {"command": "cogz", "args": ["mcp-stdio"]}}}"#,
+    )
+    .unwrap();
+
+    let spaced_dir = home.path().join("spaced bin");
+    fs::create_dir_all(&spaced_dir).unwrap();
+    let spaced_bin = spaced_dir.join("cogz");
+    fs::write(&spaced_bin, b"").unwrap();
+    let inv = Invocation::native(spaced_bin.to_string_lossy().to_string());
+    run(repo.path(), "devin", Scope::User, home.path(), inv).unwrap();
+
+    let mcp = read_json(&home.path().join(".config/devin/mcp_config.json"));
+    let cmd = mcp["mcpServers"]["cogz"]["command"].as_str().unwrap();
+    assert_eq!(
+        cmd,
+        spaced_bin.to_string_lossy(),
+        "MCP scalar must be the raw path, unquoted: {cmd}"
+    );
+
+    // The hook string IS shell-quoted — opposite treatment, same run.
+    let config = read_json(&home.path().join(".config/devin/config.json"));
+    let hook_cmd = config["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap();
+    assert!(
+        hook_cmd.contains('\'') || hook_cmd.contains('\\'),
+        "spaced path in a shell string must be quoted: {hook_cmd}"
+    );
+}
+
+#[test]
+fn npm_rerun_with_newer_pinspec_refreshes_hooks_and_mcp() {
+    // The documented npm upgrade path — re-run configure after
+    // updating — must actually move wired entries to the new pinspec.
+    let (repo, home) = dirs();
+    run(
+        repo.path(),
+        "devin",
+        Scope::User,
+        home.path(),
+        Invocation::npm("@balaianu/cogz@1.0.0".to_string()),
+    )
+    .unwrap();
+    run(
+        repo.path(),
+        "devin",
+        Scope::User,
+        home.path(),
+        Invocation::npm("@balaianu/cogz@2.0.0".to_string()),
+    )
+    .unwrap();
+
+    let mcp = read_json(&home.path().join(".config/devin/mcp_config.json"));
+    let args = mcp["mcpServers"]["cogz"]["args"].as_array().unwrap();
+    assert!(
+        args.iter()
+            .any(|a| a.as_str() == Some("@balaianu/cogz@2.0.0")),
+        "MCP pinspec must refresh: {args:?}"
+    );
+    assert!(
+        !args
+            .iter()
+            .any(|a| a.as_str() == Some("@balaianu/cogz@1.0.0")),
+        "old pinspec must not survive: {args:?}"
+    );
+
+    let config = read_json(&home.path().join(".config/devin/config.json"));
+    let cmd = config["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap();
+    assert!(
+        cmd.contains("@balaianu/cogz@2.0.0"),
+        "hook pinspec must refresh: {cmd}"
+    );
+    assert!(!cmd.contains("@balaianu/cogz@1.0.0"));
+    // And exactly one cogz hook entry — upgrade, not duplication.
+    let entries = config["hooks"]["SessionStart"][0]["hooks"]
+        .as_array()
+        .unwrap();
+    let cogz_count = entries
+        .iter()
+        .filter(|e| {
+            e["command"]
+                .as_str()
+                .is_some_and(|c| c.contains("@balaianu/cogz"))
+        })
+        .count();
+    assert_eq!(cogz_count, 1, "upgrade must rewrite in place");
+}
+
+#[test]
+fn npm_rerun_same_version_is_idempotent() {
+    let (repo, home) = dirs();
+    let inv = || Invocation::npm("@balaianu/cogz@1.0.0".to_string());
+    run(repo.path(), "devin", Scope::User, home.path(), inv()).unwrap();
+    let before = fs::read_to_string(home.path().join(".config/devin/mcp_config.json")).unwrap();
+    run(repo.path(), "devin", Scope::User, home.path(), inv()).unwrap();
+    let after = fs::read_to_string(home.path().join(".config/devin/mcp_config.json")).unwrap();
+    assert_eq!(before, after);
+}
