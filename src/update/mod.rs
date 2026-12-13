@@ -197,7 +197,7 @@ pub fn run_update() -> Result<String, UpdateError> {
                     SKIP = attestation::SKIP_ENV
                 );
             } else {
-                attestation::verify_attestation(&actual_hash)?;
+                attestation::verify_attestation(&actual_hash, &release.tag_name)?;
             }
 
             // Make the new binary executable.

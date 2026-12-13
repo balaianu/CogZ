@@ -39,7 +39,8 @@ for asset in "${!MAP[@]}"; do
     src="${ASSETS}/${asset}"
     [ -f "${src}" ] || { echo "error: missing asset ${asset}"; exit 1; }
 
-    expected=$(grep "  ${asset}$" "${SUMS}" | awk '{print $1}')
+    # Windows entries carry a binary-mode `*` prefix: `hash  *name`.
+    expected=$(grep -E "  \*?${asset}$" "${SUMS}" | awk '{print $1}')
     [ -n "${expected}" ] || { echo "error: no SHA256SUMS entry for ${asset}"; exit 1; }
     actual=$(sha256 "${src}" | awk '{print $1}')
     [ "${expected}" = "${actual}" ] || {
