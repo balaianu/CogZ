@@ -90,6 +90,14 @@ static ORT_INIT: OnceLock<bool> = OnceLock::new();
 /// 2. cogz's lib dir (previously downloaded)
 /// 3. System library paths
 fn find_existing_lib() -> Option<PathBuf> {
+    // The cogz lib dir is trusted only under a per-user data dir.
+    // Without one it lands in the shared system temp — predictable
+    // and world-writable — where another user can pre-plant a
+    // malicious shared object for us to dlopen.
+    find_existing_lib_inner(crate::paths::data_dir().is_some())
+}
+
+fn find_existing_lib_inner(trust_cogz_lib_dir: bool) -> Option<PathBuf> {
     // 1. User override via env var
     if let Ok(path) = std::env::var("ORT_DYLIB_PATH")
         && !path.is_empty()
@@ -99,9 +107,11 @@ fn find_existing_lib() -> Option<PathBuf> {
     }
 
     // 2. Previously downloaded to cogz lib dir
-    let cogz_path = ort_lib_path();
-    if lib_exists(&cogz_path) {
-        return Some(cogz_path);
+    if trust_cogz_lib_dir {
+        let cogz_path = ort_lib_path();
+        if lib_exists(&cogz_path) {
+            return Some(cogz_path);
+        }
     }
 
     // 3. System library paths
@@ -118,6 +128,11 @@ fn find_existing_lib() -> Option<PathBuf> {
 /// Downloads the CPU-only build from GitHub releases and verifies it
 /// against the pinned per-target SHA-256 before extracting.
 fn download_ort() -> Result<PathBuf, std::io::Error> {
+    if crate::paths::data_dir().is_none() {
+        return Err(std::io::Error::other(
+            "no per-user data directory (HOME unresolved) — refusing to download the              ONNX Runtime into the shared system temp, where another user could replace              it. Install onnxruntime manually and set ORT_DYLIB_PATH, or use FTS-only mode.",
+        ));
+    }
     if !ort_download_supported() {
         return Err(std::io::Error::other(
             "ONNX Runtime auto-download is not supported on this platform. \

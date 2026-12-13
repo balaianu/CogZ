@@ -19,6 +19,34 @@ fn find_existing_lib_returns_none_when_nothing_installed() {
 }
 
 #[test]
+fn untrusted_cogz_lib_dir_candidate_is_skipped() {
+    // SAFETY: single-threaded test binary section — no other thread
+    // reads the environment here.
+    unsafe {
+        std::env::remove_var("ORT_DYLIB_PATH");
+    }
+    let cogz_path = ort_lib_path();
+    // With the trust gate off (the no-HOME shared-temp fallback), the
+    // cogz lib dir candidate is skipped even when a library file sits
+    // there — a pre-planted shared object must never be dlopened.
+    let found = find_existing_lib_inner(false);
+    assert_ne!(
+        found.as_deref(),
+        Some(cogz_path.as_path()),
+        "untrusted cogz lib dir was still searched"
+    );
+    // Sanity: on machines where the runtime genuinely is installed in
+    // the per-user dir, the trusted search does find it — proving the
+    // skip above is the gate, not a broken search.
+    if lib_exists(&cogz_path) {
+        assert_eq!(
+            find_existing_lib_inner(true).as_deref(),
+            Some(cogz_path.as_path())
+        );
+    }
+}
+
+#[test]
 fn forbidden_download_is_not_cached_for_later_callers() {
     // With no runtime installed, a caller that forbids the download
     // must not pin the process-wide init to "unavailable": the MCP
