@@ -217,3 +217,54 @@ fn redaction_skips_matches_the_scanner_rejects() {
     assert!(out.contains("SORT_KEY=created_at"), "{out}");
     assert!(!out.contains("abcdefgh1234"), "{out}");
 }
+
+#[test]
+fn padded_base64_value_is_not_missable() {
+    // Base64 padding must not defeat value extraction: the credential
+    // check applies to the value, not the empty fragment after the
+    // trailing '='.
+    let body = "API_TOKEN=abc123xy==";
+    assert_eq!(
+        scan_content("", body).unwrap().kind,
+        SecretKind::GenericCredential
+    );
+}
+
+#[test]
+fn lowercase_only_long_token_is_caught() {
+    // No digits, no uppercase — but 20 chars of single-charset random
+    // lowercase doesn't read as a setting.
+    let body = "API_TOKEN=xqzjvfmrwkpqrsthuv";
+    assert_eq!(
+        scan_content("", body).unwrap().kind,
+        SecretKind::GenericCredential
+    );
+}
+
+#[test]
+fn lowercase_passphrase_is_caught() {
+    let body = "DB_PASSWORD=correcthorsebatterystaple";
+    assert_eq!(
+        scan_content("", body).unwrap().kind,
+        SecretKind::GenericCredential
+    );
+}
+
+#[test]
+fn lowercase_charset_discrimination_avoids_false_positives() {
+    for clean in [
+        // snake_case and hyphenated values break the charset
+        "SORT_KEY=created_at",
+        "FEATURE_FLAG=some-long-feature-name",
+        // paths break the charset
+        "CONFIG_PATH=some/longer/relative/path",
+        // short lowercase words are settings
+        "APP_THEME=light",
+        "RUNTIME_ENV=production",
+    ] {
+        assert!(
+            scan_content("", clean).is_none(),
+            "false positive on {clean:?}"
+        );
+    }
+}

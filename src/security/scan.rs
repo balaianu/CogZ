@@ -84,14 +84,27 @@ impl Pattern {
     }
 }
 
-/// An env-style value reads as a credential only when it carries a
-/// digit or an uppercase letter: `SORT_KEY=created_at` is a setting,
-/// `API_TOKEN=abcdefgh1234` is not.
+/// An env-style value reads as a credential when it carries a digit
+/// or an uppercase letter — `SORT_KEY=created_at` is a setting,
+/// `API_TOKEN=abcdefgh1234` is not — or when it is 16+ chars of
+/// lowercase alphanumeric: single-charset random values that long
+/// don't read as setting names, while snake_case, hyphenated, and
+/// path-shaped values break the charset. Encoding padding strips
+/// first — it is an artifact, not entropy, and the value is
+/// everything after the FIRST `=`, since padding makes a trailing
+/// fragment empty.
 fn credential_like_value(matched: &str) -> bool {
-    let value = matched.rsplit('=').next().unwrap_or("");
+    let value = matched
+        .split_once('=')
+        .map(|(_, v)| v.trim_end_matches('='))
+        .unwrap_or("");
     value
         .chars()
         .any(|c| c.is_ascii_digit() || c.is_ascii_uppercase())
+        || (value.len() >= 16
+            && value
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()))
 }
 
 static PATTERNS: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
