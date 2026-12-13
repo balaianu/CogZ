@@ -47,9 +47,21 @@ pub fn purge_telemetry(
             "PRAGMA secure_delete = ON;
              DELETE FROM entity_usage;
              DELETE FROM deliveries;
-             DELETE FROM events;
-             PRAGMA wal_checkpoint(TRUNCATE);
-             VACUUM;
+             DELETE FROM events;",
+        )?;
+        // wal_checkpoint reports a busy outcome as a result row, not
+        // an error — execute_batch would discard it, so the pragma is
+        // queried directly. A busy checkpoint means a concurrent
+        // reader pins the WAL and erased content survives in it: the
+        // purge has not purged, and must say so.
+        let busy = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+            r.get::<_, i64>(0)
+        })?;
+        if busy != 0 {
+            return Err(StorageError::PurgeWalBusy);
+        }
+        conn.execute_batch(
+            "VACUUM;
              PRAGMA secure_delete = OFF;",
         )?;
     }
@@ -122,5 +134,29 @@ mod tests {
             let found = bytes.windows(marker.len()).any(|w| w == marker.as_bytes());
             assert!(!found, "payload text survives in {:?}", entry.path());
         }
+    }
+
+    #[test]
+    fn busy_checkpoint_fails_the_purge_loudly() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("cogz.db");
+        let storage = Storage::open(&db, 768).unwrap();
+        {
+            let conn = storage.conn();
+            record_event(&conn, EventType::PromptSubmit, None, &serde_json::json!({})).unwrap();
+        }
+        // A concurrent reader inside an open read transaction pins
+        // the WAL: the truncating checkpoint cannot finish, and a
+        // purge that cannot empty the WAL has not erased anything —
+        // that must surface as an error, not a silent pass.
+        let reader = rusqlite::Connection::open(&db).unwrap();
+        reader.execute_batch("BEGIN").unwrap();
+        reader
+            .query_row("SELECT COUNT(*) FROM events", [], |r| r.get::<_, i64>(0))
+            .unwrap();
+        assert!(
+            purge_telemetry(&storage, true).is_err(),
+            "purge under a pinned WAL must fail, not silently pass"
+        );
     }
 }

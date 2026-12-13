@@ -61,6 +61,8 @@ pub enum StorageError {
         path: std::path::PathBuf,
         source: Box<crate::files::SyncError>,
     },
+    #[error("rows deleted, but the WAL checkpoint is busy — a concurrent reader pins erased content in the WAL. Close other cogz processes (agents, MCP servers) and re-run the purge to complete erasure")]
+    PurgeWalBusy,
     #[error("entity {entity_id} contains a suspected {kind} — refusing to write it to a rule file")]
     SecretInContent {
         entity_id: String,
