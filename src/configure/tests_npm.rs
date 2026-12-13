@@ -100,10 +100,10 @@ fn npm_report_carries_native_hint() {
 #[test]
 fn npx_wired_hooks_upgrade_to_native_on_rerun() {
     // The native-install hint promises it: re-running configure from
-    // the native binary rewrites shim hooks rather than duplicating
-    // them. MCP scalars stay npx-shaped — a scalar cannot be proven
-    // cogz-shaped (the pinspec lives in the args array), and MCP
-    // startup cost is per-session rather than per-hook-event.
+    // the native binary rewrites shim wiring rather than duplicating
+    // it — hooks and MCP entries alike. The MCP entry is provably
+    // cogz-shaped when the args carry the @balaianu/cogz pinspec,
+    // so the joint command+args shape is conclusive evidence.
     let (repo, home) = dirs();
     run(repo.path(), "devin", Scope::User, home.path(), npm_inv()).unwrap();
     run(
@@ -118,8 +118,13 @@ fn npx_wired_hooks_upgrade_to_native_on_rerun() {
     let mcp = read_json(&home.path().join(".config/devin/mcp_config.json"));
     assert_eq!(
         mcp["mcpServers"]["cogz"]["command"],
-        json!("npx"),
-        "npx-shaped MCP scalar is not distinguishable from other npm tools"
+        json!("/home/u/.local/bin/cogz"),
+        "shim MCP entry must upgrade to the native path"
+    );
+    assert_eq!(
+        mcp["mcpServers"]["cogz"]["args"],
+        json!(["mcp-stdio"]),
+        "shim prefix args must be stripped, cogz args kept"
     );
 
     let config = read_json(&home.path().join(".config/devin/config.json"));
@@ -136,6 +141,34 @@ fn npx_wired_hooks_upgrade_to_native_on_rerun() {
         cmds[0].starts_with("/home/u/.local/bin/cogz capture-event"),
         "shim hook must upgrade to the native path: {}",
         cmds[0]
+    );
+}
+
+#[test]
+fn non_cogz_npx_mcp_entries_survive_native_rerun() {
+    // The joint rewrite must only fire on proven cogz shim entries —
+    // other npm-based servers are none of configure's business.
+    let (repo, home) = dirs();
+    let mcp_path = home.path().join(".config/devin/mcp_config.json");
+    std::fs::create_dir_all(mcp_path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &mcp_path,
+        r#"{"mcpServers":{"other-tool":{"command":"npx","args":["-y","some-other-tool@1.0","serve"]}}}"#,
+    )
+    .unwrap();
+    run(
+        repo.path(),
+        "devin",
+        Scope::User,
+        home.path(),
+        "/home/u/.local/bin/cogz",
+    )
+    .unwrap();
+    let mcp = read_json(&mcp_path);
+    assert_eq!(mcp["mcpServers"]["other-tool"]["command"], json!("npx"));
+    assert_eq!(
+        mcp["mcpServers"]["other-tool"]["args"],
+        json!(["-y", "some-other-tool@1.0", "serve"])
     );
 }
 

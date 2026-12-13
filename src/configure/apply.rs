@@ -217,6 +217,33 @@ fn rewrite_argv0(s: &str, upgrade: &Upgrade<'_>) -> Option<String> {
     None
 }
 
+/// TOML twin of `upgrade_shim_entry` — same shape, same contract.
+fn upgrade_shim_entry_toml(table: &mut toml_edit::Table, inv: &Invocation) {
+    if table.get("command").and_then(|i| i.as_str()) != Some("npx") {
+        return;
+    }
+    let Some(args) = table.get("args").and_then(|i| i.as_array()) else {
+        return;
+    };
+    let tokens: Vec<&str> = args.iter().filter_map(|v| v.as_str()).collect();
+    let Some(pin_pos) = tokens
+        .iter()
+        .position(|t| *t == "@balaianu/cogz" || t.starts_with("@balaianu/cogz@"))
+    else {
+        return;
+    };
+    let tail: Vec<String> = tokens[pin_pos + 1..]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let mut new_args = toml_edit::Array::new();
+    for t in tail {
+        new_args.push(t.as_str());
+    }
+    table["args"] = toml_edit::value(new_args);
+    table["command"] = toml_edit::value(inv.command.as_str());
+}
+
 /// Strip an npx shim prefix — `npx [flags] @balaianu/cogz[@version]` —
 /// returning the cogz arguments that follow, or None for non-shim
 /// commands.
@@ -243,6 +270,18 @@ fn strip_npx_prefix(s: &str) -> Option<&str> {
 fn upgrade_json(v: &mut Value, upgrade: &Upgrade<'_>) {
     match v {
         Value::Object(map) => {
+            // MCP server entries are command+args units: the npm shim
+            // shape splits the invocation across both (`command:
+            // "npx"`, pinspec in args), so the scalar rewrite below can
+            // neither prove cogz-shape nor fix the entry alone. The
+            // joint pass can — and must run before the scalar walk,
+            // because rewriting only the command would strand shim
+            // flags in args and break the entry.
+            if let Upgrade::ToAbsolute { inv } = upgrade
+                && !inv.is_npm()
+            {
+                upgrade_shim_entry(map, inv);
+            }
             for (k, item) in map.iter_mut() {
                 if k == "command" {
                     if let Some(s) = item.as_str()
@@ -260,7 +299,40 @@ fn upgrade_json(v: &mut Value, upgrade: &Upgrade<'_>) {
     }
 }
 
+/// Upgrade an npm-shim MCP server entry to the native invocation,
+/// jointly rewriting command and args. Fires only when the shape is
+/// conclusively cogz's: `command` is exactly `npx` and the args carry
+/// an `@balaianu/cogz` pinspec token — anything else belongs to some
+/// other npm tool and is left alone. Shim tokens up to the pinspec
+/// are dropped; cogz's own args (`mcp-stdio`) are kept.
+fn upgrade_shim_entry(map: &mut Map<String, Value>, inv: &Invocation) {
+    if map.get("command").and_then(Value::as_str) != Some("npx") {
+        return;
+    }
+    let Some(args) = map.get("args").and_then(Value::as_array) else {
+        return;
+    };
+    let tail_start = args.iter().position(|a| {
+        a.as_str()
+            .is_some_and(|t| t == "@balaianu/cogz" || t.starts_with("@balaianu/cogz@"))
+    });
+    let Some(pin_idx) = tail_start else {
+        return;
+    };
+    let tail: Vec<Value> = args[pin_idx + 1..].to_vec();
+    map.insert("args".to_string(), Value::Array(tail));
+    // MCP `command` is the raw argv[0], not a shell string — no quoting.
+    map.insert("command".to_string(), Value::String(inv.command.clone()));
+}
+
 fn upgrade_toml(table: &mut toml_edit::Table, upgrade: &Upgrade<'_>) {
+    // Same joint command+args contract as the JSON walk — TOML MCP
+    // entries carry the shim shape identically.
+    if let Upgrade::ToAbsolute { inv } = upgrade
+        && !inv.is_npm()
+    {
+        upgrade_shim_entry_toml(table, inv);
+    }
     for (key, item) in table.iter_mut() {
         if key == "command" {
             if let Some(s) = item.as_str()
