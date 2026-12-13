@@ -5,11 +5,13 @@
 //! Degrades gracefully when models are unavailable (FTS-only search).
 
 pub mod cache;
+pub(crate) mod checksum;
 pub mod download;
 pub mod inference;
 pub mod model;
 pub mod model_type;
 pub mod nli;
+mod nli_labels;
 pub mod onnx;
 pub mod pooling;
 pub mod registry;
@@ -17,6 +19,7 @@ pub mod resources;
 pub mod runtime;
 pub mod similarity;
 pub mod suppress;
+pub mod verify;
 
 pub use cache::EmbeddingCache;
 pub use download::{

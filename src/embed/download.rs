@@ -20,6 +20,10 @@ pub enum DownloadError {
     Io(#[from] std::io::Error),
     #[error("model not found in cache after download: {0}")]
     ModelNotFound(String),
+    #[error(
+        "integrity verification failed for {model_id}: {detail} — cache deleted, refusing unverified model"
+    )]
+    IntegrityFailure { model_id: String, detail: String },
 }
 
 /// Result of a model download.
@@ -111,6 +115,29 @@ pub fn download_model(model_id: &str, cache_dir: &Path) -> Result<DownloadedMode
             .ok_or_else(|| DownloadError::ModelNotFound(model_id.to_string()))?
             .to_path_buf()
     };
+
+    // Verify integrity against the registry pins before anything can
+    // consume the snapshot. Mismatch deletes the cache so a refetch
+    // starts clean — and fails closed even then: an unverified model
+    // is never linked into the loader's path.
+    match super::verify::verify_model_files(model_id, &snapshot_dir) {
+        super::verify::VerifyOutcome::Verified => {
+            tracing::info!("model {} verified against registry pins", model_id);
+        }
+        super::verify::VerifyOutcome::Unpinned => {
+            tracing::warn!(
+                "model {} is not in the integrity registry — downloaded content is UNVERIFIED",
+                model_id
+            );
+        }
+        super::verify::VerifyOutcome::Mismatch(detail) => {
+            super::verify::delete_model_cache(model_id, cache_dir);
+            return Err(DownloadError::IntegrityFailure {
+                model_id: model_id.to_string(),
+                detail,
+            });
+        }
+    }
 
     // Create a link from cache_dir/{model_id} to the hf-hub snapshot
     // directory so the loader finds files at a predictable flat path.

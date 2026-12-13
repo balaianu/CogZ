@@ -21,12 +21,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-#[path = "checksum.rs"]
-mod checksum;
-
+pub use super::checksum::ort_lib_path;
+use super::checksum::{cogz_lib_dir, lib_exists, sha256_file};
 use super::suppress::{capture_stderr_during, with_diagnostics};
-pub use checksum::ort_lib_path;
-use checksum::{cogz_lib_dir, lib_exists, sha256_file};
 use tracing::{info, warn};
 
 #[path = "platform.rs"]

@@ -224,6 +224,13 @@ impl OnnxEmbeddingModel {
             )));
         }
 
+        // Integrity gate: pinned models must verify, and a mismatch
+        // never loads — the cache is deleted for a clean refetch.
+        if let Some(msg) = super::verify::load_guard(&self.model_id, &self.model_dir) {
+            warn!("{}", msg);
+            return Err(EmbeddingError::ModelUnavailable(msg));
+        }
+
         let session = {
             let mut builder = Session::builder().map_err(|e| {
                 warn!("ONNX session builder failed: {}", e);

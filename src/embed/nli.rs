@@ -12,49 +12,12 @@ use ort::value::Tensor;
 use tracing::warn;
 
 use super::model::{EmbeddingError, EmbeddingResult, NliModel, NliProbabilities};
+use super::nli_labels::LabelMap;
+
 use super::registry;
 
 /// Default NLI model ID.
 const DEFAULT_NLI_MODEL: &str = registry::DEFAULT_NLI_MODEL;
-
-/// Label index mapping for NLI models. Most DeBERTa-v3 NLI models use
-/// 0=contradiction, 1=entailment, 2=neutral, but some use different
-/// orderings. This is detected from config.json at load time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct LabelMap {
-    contradiction: usize,
-    entailment: usize,
-    neutral: usize,
-}
-
-impl LabelMap {
-    /// Standard DeBERTa-v3 NLI mapping: 0=contradiction, 1=entailment, 2=neutral.
-    const DEFAULT: Self = Self {
-        contradiction: 0,
-        entailment: 1,
-        neutral: 2,
-    };
-
-    /// Parse id2label from a config.json JSON object.
-    /// Expects {"id2label": {"0": "contradiction", "1": "entailment", ...}}.
-    fn from_config_json(json: &str) -> Option<Self> {
-        let val: serde_json::Value = serde_json::from_str(json).ok()?;
-        let id2label = val.get("id2label")?;
-        let mut map = Self::DEFAULT;
-        for (idx_str, label_val) in id2label.as_object()?.iter() {
-            let idx: usize = idx_str.parse().ok()?;
-            let label = label_val.as_str()?.to_lowercase();
-            if label.contains("contradiction") || label == "contradiction" {
-                map.contradiction = idx;
-            } else if label.contains("entailment") || label == "entailment" {
-                map.entailment = idx;
-            } else if label.contains("neutral") || label == "neutral" {
-                map.neutral = idx;
-            }
-        }
-        Some(map)
-    }
-}
 
 /// ONNX Runtime NLI model for contradiction detection.
 ///
@@ -67,6 +30,7 @@ impl LabelMap {
 /// contradiction. The argmax determines the label.
 pub struct OnnxNliModel {
     model_dir: PathBuf,
+    model_id: String,
     session: Mutex<Option<Session>>,
     tokenizer: Mutex<Option<tokenizers::Tokenizer>>,
     available: Mutex<bool>,
@@ -116,6 +80,7 @@ impl OnnxNliModel {
         let model_dir = models_base.join(id);
         Self {
             model_dir,
+            model_id: id.to_string(),
             session: Mutex::new(None),
             tokenizer: Mutex::new(None),
             available: Mutex::new(false),
@@ -220,6 +185,12 @@ impl OnnxNliModel {
                 "NLI tokenizer file not found: {}",
                 tokenizer_path.display()
             )));
+        }
+
+        // Integrity gate, same contract as the embedding models.
+        if let Some(msg) = super::verify::load_guard(&self.model_id, &self.model_dir) {
+            warn!("{}", msg);
+            return Err(EmbeddingError::ModelUnavailable(msg));
         }
 
         // Detect label mapping from config.json. Falls back to the
