@@ -5,3 +5,6 @@ cogz.db
 cogz.db-*
 cogz.db.*
 *.lock
+.*.tmp
+.bg.failures
+reindex-bg.log

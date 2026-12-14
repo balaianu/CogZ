@@ -341,6 +341,7 @@ Cross-platform team collaboration is supported: code entity UUIDs use forward-sl
 - [Getting Started](docs/getting-started.md) — mental model and walkthrough
 - [Configuration](docs/configuration.md) — full `config.toml` reference
 - [CLI Reference](docs/cli-reference.md) — every command and flag
+- [Troubleshooting](docs/troubleshooting.md) — symptom → cause → fix for the failure modes that actually occur
 
 **Integration:**
 - [MCP Tools](docs/integration/mcp-tools.md) — all 15 tool signatures and response shapes
