@@ -159,7 +159,7 @@ mod tests {
         // Real v0.6.13 SHA256SUMS: the Windows line carries the
         // binary-mode `*` prefix Git-bash sha256sum emits.
         let sums =
-            "abc123  cogz-x86_64-unknown-linux-gnu\ndef456  *cogz-x86_64-pc-windows-msvc.exe\n";
+            "abc123  cogz-x86_64-unknown-linux-gnu\ndef456 *cogz-x86_64-pc-windows-msvc.exe\n";
         assert_eq!(
             find_checksum(sums, "cogz-x86_64-pc-windows-msvc.exe"),
             Some("def456".to_string())

@@ -112,7 +112,10 @@ if [ -z "${CHECKSUM_URL}" ]; then
 fi
 TMP_SUMS=$(mktemp /tmp/cogz-sums-XXXXXX)
 curl -fsSL -o "${TMP_SUMS}" "${CHECKSUM_URL}"
-EXPECTED_HASH=$(grep "  ${ASSET}$" "${TMP_SUMS}" | awk '{print $1}')
+# Text mode is `hash  name` (two spaces); the Windows binary-mode
+# entry is `hash *name` (one space, asterisk) — matters here because
+# Git Bash on Windows is a real install path for this script.
+EXPECTED_HASH=$(grep -E "  ${ASSET}$| \*${ASSET}$" "${TMP_SUMS}" | awk '{print $1}')
 if [ -z "${EXPECTED_HASH}" ]; then
     echo "Error: SHA256SUMS downloaded but no entry for ${ASSET}."
     echo "Refusing to install unverified binary."
