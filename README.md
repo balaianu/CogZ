@@ -139,6 +139,45 @@ gh attestation verify oci://ghcr.io/balaianu/cogz:latest --repo balaianu/CogZ
 ```
 ```
 
+## Uninstalling
+
+CogZ leaves no system-level residue — everything it writes is listed here. Order matters: unwire your agents **first**, while the binary is still available.
+
+**1. Unwire agent configuration** (skip if you never ran `configure`):
+
+```bash
+# wherever you previously configured — same scope you wired with
+cogz configure auto --remove            # project files
+cogz configure auto --remove --global   # user-level config
+```
+
+This strips only cogz entries — other MCP servers and hooks are preserved — and writes `.cogz.bak` backups, so removal is reversible. A config file that held nothing but cogz wiring is deleted outright.
+
+**2. Remove the binary**, per install method:
+
+```bash
+# direct installer (install.sh / install.ps1)
+rm ~/.local/bin/cogz            # or /usr/local/bin/cogz if installed as root
+# Windows PowerShell:
+#   Remove-Item "$HOME\.local\bin\cogz.exe"
+
+# npm (only needed if you installed globally — npx users have nothing to remove)
+npm uninstall -g @balaianu/cogz
+
+# docker
+docker rmi ghcr.io/balaianu/cogz
+docker volume rm cogz-models   # if you created the model-cache volume
+```
+
+**3. Remove the model cache and runtime state** (optional — re-downloaded on demand if you reinstall):
+
+```bash
+rm -rf ~/.local/share/cogz          # Linux/macOS
+# Windows: Remove-Item -Recurse "$env:LOCALAPPDATA\cogz"
+```
+
+**What stays:** each repository's `.cogz/` directory — that is your knowledge corpus (knowledge, rules, observations in plain markdown), not application data. Keep it, commit it, or delete it per repository; nothing outside the repo references it.
+
 See [Getting Started](docs/getting-started.md) for the mental model and a complete walkthrough.
 
 ## MCP integration
