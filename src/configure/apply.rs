@@ -72,7 +72,9 @@ pub(super) fn apply(patch: &Patch, upgrade: &Upgrade<'_>) -> Result<Outcome> {
         .is_ok_and(|m| m.file_type().is_symlink())
     {
         anyhow::bail!(
-            "{} is a symlink — refusing to write: the backup copy would follow the link.              Replace it with a regular file (cp --remove-destination) and re-run.",
+            "{} is a symlink — refusing to write: the backup copy would follow the link. \
+             Replace it with a regular file (copy the target's content over the link, \
+             or remove the link first) and re-run.",
             path.display()
         );
     }
@@ -102,6 +104,74 @@ pub(super) fn apply(patch: &Patch, upgrade: &Upgrade<'_>) -> Result<Outcome> {
     Ok(Outcome::Written {
         path: path.clone(),
         backed_up: existed,
+    })
+}
+
+/// Apply the subtractive half: strip cogz entries from one patch's
+/// file. Same write discipline as `apply` — backup before overwrite,
+/// atomic write, unchanged when nothing is wired. A missing file is
+/// unchanged, not an error.
+pub(super) fn apply_removal(patch: &Patch) -> Result<Outcome> {
+    let (path, is_toml) = match patch {
+        Patch::Json(path, _) => (path, false),
+        Patch::Toml(path, _) => (path, true),
+    };
+    let Some(existing) = read_if_exists(path)? else {
+        return Ok(Outcome::Unchanged { path: path.clone() });
+    };
+    let stripped = if is_toml {
+        super::remove::strip_toml_str(&existing)
+    } else {
+        super::remove::strip_json_str(&existing)
+    };
+    let Some((new_text, changed)) = stripped else {
+        anyhow::bail!(
+            "existing {} is not valid {} — fix or remove it",
+            path.display(),
+            if is_toml { "TOML" } else { "JSON" }
+        );
+    };
+    if !changed {
+        return Ok(Outcome::Unchanged { path: path.clone() });
+    }
+    if path
+        .symlink_metadata()
+        .is_ok_and(|m| m.file_type().is_symlink())
+    {
+        anyhow::bail!(
+            "{} is a symlink — refusing to write: the backup copy would follow the link. \
+             Replace it with a regular file and re-run.",
+            path.display()
+        );
+    }
+    // A file stripped down to an empty object carried nothing but
+    // cogz wiring — remove it outright rather than leave a husk
+    // configure's merge side would never have written.
+    let emptied = if is_toml {
+        new_text.trim().is_empty()
+    } else {
+        matches!(new_text.trim(), "{}" | "[]")
+    };
+    let backup = backup_path(path);
+    crate::security::ensure_writeable_leaf(&backup)
+        .with_context(|| format!("refusing backup target {}", backup.display()))?;
+    fs::copy(path, &backup).with_context(|| {
+        format!(
+            "failed to back up {} to {}",
+            path.display(),
+            backup.display()
+        )
+    })?;
+    if emptied {
+        fs::remove_file(path)
+            .with_context(|| format!("failed to remove emptied {}", path.display()))?;
+    } else {
+        crate::files::atomic::atomic_write(path, new_text.as_bytes())
+            .with_context(|| format!("failed to write {}", path.display()))?;
+    }
+    Ok(Outcome::Written {
+        path: path.clone(),
+        backed_up: true,
     })
 }
 

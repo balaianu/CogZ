@@ -34,6 +34,7 @@ cogz configure <harnesses> [--repo <path>] [--global]
 **Flags:**
 - `--repo <path>` — repository root (default: `.`)
 - `--global` — write user-level config (e.g. `~/.claude.json`, `~/.config/devin/config.json`) instead of project files
+- `--remove` — unwire instead of write: strip every cogz MCP server entry and lifecycle hook while preserving all other entries. Recognizes every invocation style (native path, bare `cogz`, npm `npx` shim), so entries written by any install method or older release are found. Same write discipline as the merge side: backup before overwrite, atomic writes, no-op when nothing is wired. Containers emptied by the stripping are pruned bottom-up; a file that carried nothing but cogz wiring is deleted outright (the `.cogz.bak` backup preserves it, so removal is reversible). Hook groups shared with other tools' entries keep the surviving entries.
 
 **Files written (project scope):**
 

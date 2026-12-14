@@ -9,7 +9,6 @@
 949 src/hooks/lifecycle.rs
 411 src/index/reanchor.rs
 525 src/index/sync/tests.rs
-652 src/main.rs
 409 src/search/hybrid_helpers.rs
 771 src/search/hybrid.rs
 632 src/search/hybrid_tests.rs

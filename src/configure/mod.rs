@@ -21,9 +21,10 @@ mod commands;
 mod harnesses;
 mod hook_payloads;
 mod invocation;
+mod remove;
 mod rewrite;
 
-use apply::apply;
+use apply::{apply, apply_removal};
 use commands::{command_key, is_cogz_server, is_cogz_server_table};
 use harnesses::{HARNESSES, Harness, Patch};
 pub use harnesses::{detect, harness_ids};
@@ -292,6 +293,44 @@ pub fn run(
     Ok(report)
 }
 
+/// `cogz configure --remove` — strip every cogz entry configure could
+/// have written, preserving everything else. Invocation-agnostic:
+/// removal recognizes all invocation styles semantically, so it
+/// unwires native, portable, and npm-shim entries alike.
+pub fn run_remove(repo: &Path, arg: &str, scope: Scope, home: &Path) -> Result<String> {
+    let targets = resolve_targets(arg, repo, home)?;
+    // Patch constructors use the invocation only for entry content —
+    // paths are fixed — so any invocation yields the correct file plan.
+    let inv = Invocation::native(PORTABLE_BIN.to_string());
+    let mut report = String::new();
+    for h in targets {
+        report.push_str(&format!("{}:\n", h.id));
+        let patches = match scope {
+            Scope::Project => (h.project_patches)(repo, &inv),
+            Scope::User => (h.user_patches)(home, &inv),
+        };
+        let mut any = false;
+        for patch in &patches {
+            match apply_removal(patch)? {
+                Outcome::Written { path, backed_up } => {
+                    any = true;
+                    let note = if backed_up {
+                        " (backup: .cogz.bak)"
+                    } else {
+                        ""
+                    };
+                    report.push_str(&format!("  unwired {}{}\n", path.display(), note));
+                }
+                Outcome::Unchanged { .. } => {}
+            }
+        }
+        if !any {
+            report.push_str("  nothing wired — untouched\n");
+        }
+    }
+    Ok(report)
+}
+
 /// argv[0] written into project-scope files.
 const PORTABLE_BIN: &str = "cogz";
 
@@ -303,3 +342,5 @@ mod tests_merge;
 mod tests_npm;
 #[cfg(test)]
 mod tests_paths;
+#[cfg(test)]
+mod tests_remove;
