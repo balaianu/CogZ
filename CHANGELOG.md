@@ -11,6 +11,15 @@ unreleased changes until the next version is cut.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-14
+
+Supply-chain security end-to-end (SHA-256 model pinning, attestation-
+verified self-update, committed-clone containment), the npm install
+rail (`npx @balaianu/cogz`), `cogz configure --remove` for real
+uninstalls, working npm upgrade paths, and the end of silent migration
+blackouts — full notes in `release-notes/v0.7.0.md`.
+
+
 ### Security
 
 - The secret scanner no longer refuses files containing URLs with a

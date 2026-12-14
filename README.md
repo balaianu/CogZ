@@ -252,7 +252,7 @@ Normal operation is automatic: hooks fire on lifecycle events, the agent drives 
 | Command | Description |
 |---|---|
 | `cogz init` | Initialize `.cogz/` in a repository |
-| `cogz configure <harnesses>` | Write agent MCP + hook config (`auto` detects installed agents) |
+| `cogz configure <harnesses>` | Write agent MCP + hook config (`auto` detects installed agents; `--remove` unwires) |
 | `cogz index [--no-download]` | Sync files to DB + index source code |
 | `cogz reindex` | Incremental reindex (changed files only) |
 | `cogz search <query>` | Hybrid FTS + vector + graph search |
@@ -315,7 +315,7 @@ Channel ablations on commit queries: removing graph expansion costs 3–15pt rec
 - **Files are canonical** — all entities are Markdown files. The SQLite DB is a derived index, disposable and rebuildable.
 - **Code-aware** — tree-sitter indexes source code as first-class graph entities. Supported languages: Rust, Python, Go, JavaScript, TypeScript, TSX, Bash.
 - **Graceful degradation** — works without ML models in FTS-only mode.
-- **Local-first** — no cloud, no telemetry, no accounts. The only network access is optional model downloads.
+- **Local-first** — no cloud, no telemetry, no accounts. Network access happens only on explicit user action: model downloads and `cogz update` checks.
 
 See [Architecture](docs/design/architecture.md) for the full system design.
 
@@ -323,13 +323,13 @@ See [Architecture](docs/design/architecture.md) for the full system design.
 
 | Platform | Support | Embeddings | FTS-only | Install |
 |---|---|---|---|---|
-| Linux x86_64 | Full | Auto-download | Yes | `install.sh` |
-| Linux aarch64 | Full | Auto-download | Yes | `install.sh` |
-| macOS arm64 (Apple Silicon) | Full | Auto-download | Yes | `install.sh` |
-| macOS x86_64 (Intel) | Not supported | — | — | — |
-| Windows x86_64 | Full | Auto-download | Yes | `install.ps1` or `install.sh` (Git Bash) |
+| Linux x86_64 | Full | Auto-download | Yes | `install.sh` or npm |
+| Linux aarch64 | Full | Auto-download | Yes | `install.sh` or npm |
+| macOS arm64 (Apple Silicon) | Full | Auto-download | Yes | `install.sh` or npm |
+| macOS x86_64 (Intel) | Via Rosetta 2 | Auto-download | Yes | npm (arm64 binary under Rosetta) |
+| Windows x86_64 | Full | Auto-download | Yes | `install.ps1`, `install.sh` (Git Bash), or npm |
 
-**macOS Intel** is not supported because Microsoft dropped ONNX Runtime macOS Intel binaries after v1.22. Intel Mac users can run the arm64 binary under Rosetta 2 (with a compatible ORT build) or use `cargo install cogz` for FTS-only mode.
+**macOS Intel** has no native build because Microsoft dropped ONNX Runtime macOS Intel binaries after v1.22. The npm launcher resolves darwin-x64 to the arm64 build, which runs under Rosetta 2 — install Rosetta first (`softwareupdate --install-rosetta`) if the machine has never run an arm64 binary.
 
 **Windows 10+** is required (bsdtar is bundled since build 17063, needed for ONNX Runtime auto-extraction).
 
