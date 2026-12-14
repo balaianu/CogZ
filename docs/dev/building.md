@@ -108,6 +108,66 @@ repository — it is a stronger guarantee than the checksum alone
 (which only proves the file matches whatever the release page
 hosted).
 
+## npm publish
+
+The `npm-publish` job in `release.yml` assembles five packages (the
+`@balaianu/cogz` launcher shim plus four platform binaries), verifies
+every binary against `SHA256SUMS` before staging, publishes platform
+packages first so the shim's `optionalDependencies` resolve the moment
+it appears, and then proves the rail end-to-end by consuming the exact
+pinned spec a generated config would use (`npx @balaianu/cogz@<version>`).
+All publishes run with `--provenance`. Publishing is skip-if-exists, so
+a retried release job survives partial prior success.
+
+### One-time bootstrap (first publish only)
+
+npm trusted publishing (pure OIDC, no stored token) **cannot be
+configured for a package that does not exist yet** — the npmjs settings
+UI only appears after the first version is live. The first publish is
+therefore token-based; every later publish migrates to OIDC with zero
+workflow changes. One-time steps, ~15 minutes:
+
+1. Create an npmjs.com account (or sign in) and **enable 2FA** —
+   required for publishing, non-negotiable.
+2. Create a **granular access token**: read-write permission, scoped to
+   the `@balaianu` scope (create the scope implicitly by publishing into
+   it — no separate org setup needed for scoped user packages).
+3. Add the token as the `NPM_TOKEN` repository secret in GitHub
+   (Settings → Secrets and variables → Actions). The workflow consumes
+   it as `NODE_AUTH_TOKEN` already — no code changes.
+4. Tag the release. The npm-publish job publishes all five packages.
+
+### Migrating to trusted publishing (after the first publish)
+
+Once the packages exist, configure each of the five
+(`@balaianu/cogz`, `@balaianu/cogz-linux-x64`, `@balaianu/cogz-linux-arm64`,
+`@balaianu/cogz-darwin-arm64`, `@balaianu/cogz-win32-x64`) at
+npmjs.com → package → Settings → Trusted Publisher:
+
+- Provider: **GitHub Actions**
+- Organization/user: `balaianu`
+- Repository: `CogZ`
+- Workflow filename: `release.yml`
+- Environment: leave empty (the job uses no environment)
+
+or in one sweep per package with npm >= 11.15 locally (flags verified
+against npm 11.21.3):
+
+```bash
+npm trust github @balaianu/cogz --repo balaianu/CogZ --file release.yml --allow-publish
+# repeat for each of the four platform packages
+```
+
+Authenticate with an interactive `npm login` first — granular tokens
+cannot manage trust relationships.
+
+The workflow needs no edits for the migration: it already grants the
+job `id-token: write` and upgrades npm to 11.21.3 before publishing,
+and npm >= 11.5.1 prefers OIDC automatically when a trusted publisher
+is configured. Once all five packages migrate, the `NPM_TOKEN` secret
+can be deleted — publish auth becomes short-lived per-run OIDC tokens
+with nothing stored to leak or rotate.
+
 ## MCP registry publish
 
 The `registry-publish` job in `release.yml` publishes to the official

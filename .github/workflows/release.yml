@@ -242,6 +242,18 @@ jobs:
           node-version: 22
           registry-url: "https://registry.npmjs.org"
 
+      # Node 22 bundles npm 10.9.x, which has no OIDC trusted-publishing
+      # logic; 11.21.3 is the final 11.x, pinned rather than floated per
+      # the supply-chain rule. npm >= 11.5.1 auto-detects the GitHub OIDC
+      # environment and
+      # prefers it over NODE_AUTH_TOKEN — upgrading here is what makes
+      # the later token-to-OIDC migration a pure npmjs-side config change
+      # with zero workflow edits. Harmless on the token path meanwhile.
+      - name: Upgrade npm for trusted publishing
+        run: |
+          npm install -g npm@11.21.3
+          npm --version
+
       - name: Download release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
