@@ -319,6 +319,88 @@ jobs:
           echo "::error::published package failed end-to-end verification"
           exit 1
 
+  npm-publish:
+    needs: [build-and-release, checksums]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # Sigstore signing for npm --provenance.
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Download release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p assets
+          gh release download "${GITHUB_REF_NAME}" \
+            --pattern 'cogz-*' --pattern 'SHA256SUMS' \
+            --dir assets --clobber
+          ls -la assets
+
+      # assemble.sh verifies every binary against SHA256SUMS before
+      # staging — a corrupted or missing asset fails the release here,
+      # not in a user's npx cache.
+      - name: Assemble npm packages
+        run: npm/assemble.sh "${GITHUB_REF_NAME#v}" assets
+
+      # Platform packages first: the main package's optionalDependencies
+      # must resolve the moment it becomes visible on the registry.
+      # Skip-if-exists keeps release re-runs viable: a job retried
+      # after partial success must not die republishing versions that
+      # already made it. npm treats republish as a hard error.
+      - name: Publish platform packages
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          for p in npm/platforms/*/; do
+            name=$(node -p "require('./$p/package.json').name")
+            ver=$(node -p "require('./$p/package.json').version")
+            if npm view "${name}@${ver}" version >/dev/null 2>&1; then
+              echo "${name}@${ver} already published — skipping"
+            else
+              echo "publishing ${name}@${ver}"
+              npm publish --access public --provenance "$p"
+            fi
+          done
+
+      - name: Publish main package
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          name=$(node -p "require('./npm/package.json').name")
+          ver=$(node -p "require('./npm/package.json').version")
+          if npm view "${name}@${ver}" version >/dev/null 2>&1; then
+            echo "${name}@${ver} already published — skipping"
+          else
+            npm publish --access public --provenance ./npm
+          fi
+
+      # End-to-end proof, not just upload success: consume the exact
+      # pinned spec a directory-generated config would use. Registry
+      # propagation lag is real — retry rather than fixed-sleep.
+      - name: Verify the published rail
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          for i in 1 2 3 4 5 6; do
+            if npx -y "@balaianu/cogz@${VER}" --version; then
+              echo "npm rail verified: @balaianu/cogz@${VER} runs"
+              exit 0
+            fi
+            echo "not yet visible (attempt $i) — waiting"
+            sleep 20
+          done
+          echo "::error::published package failed end-to-end verification"
+          exit 1
+
   registry-publish:
     needs: [build-and-release, docker-publish, npm-publish]
     runs-on: ubuntu-latest
