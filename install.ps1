@@ -61,7 +61,10 @@ if ($ChecksumAsset) {
     $TempSums = [System.IO.Path]::GetTempFileName()
     Invoke-WebRequest -Uri $ChecksumAsset.browser_download_url -OutFile $TempSums
     $SumsContent = Get-Content $TempSums -Raw
-    $ExpectedLine = ($SumsContent -split "`n" | Where-Object { $_ -match "  $Asset$" }) -replace "^\s+", ""
+    # Text mode is `hash  name` (two spaces); Windows Git-bash binary
+    # mode is `hash *name` (one space, asterisk). Match both exactly.
+    $esc = [regex]::Escape($Asset)
+    $ExpectedLine = ($SumsContent -split "`n" | Where-Object { $_ -match "  $esc$| \*$esc$" }) -replace "^\s+", ""
     if (-not $ExpectedLine) {
         Write-Error "SHA256SUMS downloaded but no entry for $Asset. Refusing to install unverified binary."
         Remove-Item $TempFile, $TempSums -Force

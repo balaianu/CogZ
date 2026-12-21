@@ -6,6 +6,7 @@
 
 use std::path::PathBuf;
 
+mod attestation;
 mod fetch;
 
 use fetch::{
@@ -28,6 +29,8 @@ pub enum UpdateError {
     ChecksumEntryNotFound(String),
     #[error("no SHA256SUMS checksum manifest in release — refusing to install unverified binary")]
     ChecksumManifestNotFound,
+    #[error("attestation verification: {0}")]
+    AttestationFailed(String),
     #[error("no suitable asset found in release")]
     NoAsset,
     #[error("{hint}")]
@@ -183,6 +186,18 @@ pub fn run_update() -> Result<String, UpdateError> {
                     expected: expected_hash,
                     actual: actual_hash,
                 });
+            }
+
+            // Provenance verification: the checksum is circular (same
+            // release, same channel), so the build attestation is the
+            // independent root. Skipping is an explicit, visible act.
+            if std::env::var(attestation::SKIP_ENV).as_deref() == Ok("1") {
+                eprintln!(
+                    "warning: {SKIP} is set — installing WITHOUT provenance verification",
+                    SKIP = attestation::SKIP_ENV
+                );
+            } else {
+                attestation::verify_attestation(&actual_hash, &release.tag_name)?;
             }
 
             // Make the new binary executable.

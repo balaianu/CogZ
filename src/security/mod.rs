@@ -4,6 +4,8 @@
 //! team-sharing mode. This module scans entity content before write
 //! and rejects if a secret pattern is found.
 
+pub mod containment;
 pub mod scan;
 
+pub use containment::ensure_writeable_leaf;
 pub use scan::{ScanResult, redact_secrets, scan_content};

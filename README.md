@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/balaianu/CogZ/actions/workflows/ci.yml/badge.svg)](https://github.com/balaianu/CogZ/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
-[![Rust](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](https://www.rust-lang.org/)
+[![Rust](https://img.shields.io/badge/rust-1.89%2B-orange.svg)](https://www.rust-lang.org/)
 [![Version](https://img.shields.io/github/v/release/balaianu/CogZ)](https://github.com/balaianu/CogZ/releases)
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/balaianu/CogZ/badge)](https://scorecard.dev/viewer/?uri=github.com/balaianu/CogZ)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/15167/badge)](https://www.bestpractices.dev/projects/15167)
@@ -131,6 +131,53 @@ npx @balaianu/cogz init --configure auto
 npx @balaianu/cogz index
 ```
 
+The installers and `cogz update` check each download against the release's `SHA256SUMS`. Release binaries and `SHA256SUMS` also carry GitHub build-provenance attestations (container images do too, starting with the first release after 0.6.13). To verify that a file was built by this repository's release workflow:
+
+```bash
+gh attestation verify cogz-x86_64-unknown-linux-gnu --repo balaianu/CogZ
+gh attestation verify oci://ghcr.io/balaianu/cogz:latest --repo balaianu/CogZ
+```
+```
+
+## Uninstalling
+
+CogZ leaves no system-level residue — everything it writes is listed here. Order matters: unwire your agents **first**, while the binary is still available.
+
+**1. Unwire agent configuration** (skip if you never ran `configure`):
+
+```bash
+# wherever you previously configured — same scope you wired with
+cogz configure auto --remove            # project files
+cogz configure auto --remove --global   # user-level config
+```
+
+This strips only cogz entries — other MCP servers and hooks are preserved — and writes `.cogz.bak` backups, so removal is reversible. A config file that held nothing but cogz wiring is deleted outright.
+
+**2. Remove the binary**, per install method:
+
+```bash
+# direct installer (install.sh / install.ps1)
+rm ~/.local/bin/cogz            # or /usr/local/bin/cogz if installed as root
+# Windows PowerShell:
+#   Remove-Item "$HOME\.local\bin\cogz.exe"
+
+# npm (only needed if you installed globally — npx users have nothing to remove)
+npm uninstall -g @balaianu/cogz
+
+# docker
+docker rmi ghcr.io/balaianu/cogz
+docker volume rm cogz-models   # if you created the model-cache volume
+```
+
+**3. Remove the model cache and runtime state** (optional — re-downloaded on demand if you reinstall):
+
+```bash
+rm -rf ~/.local/share/cogz          # Linux/macOS
+# Windows: Remove-Item -Recurse "$env:LOCALAPPDATA\cogz"
+```
+
+**What stays:** each repository's `.cogz/` directory — that is your knowledge corpus (knowledge, rules, observations in plain markdown), not application data. Keep it, commit it, or delete it per repository; nothing outside the repo references it.
+
 See [Getting Started](docs/getting-started.md) for the mental model and a complete walkthrough.
 
 ## MCP integration
@@ -205,7 +252,7 @@ Normal operation is automatic: hooks fire on lifecycle events, the agent drives 
 | Command | Description |
 |---|---|
 | `cogz init` | Initialize `.cogz/` in a repository |
-| `cogz configure <harnesses>` | Write agent MCP + hook config (`auto` detects installed agents) |
+| `cogz configure <harnesses>` | Write agent MCP + hook config (`auto` detects installed agents; `--remove` unwires) |
 | `cogz index [--no-download]` | Sync files to DB + index source code |
 | `cogz reindex` | Incremental reindex (changed files only) |
 | `cogz search <query>` | Hybrid FTS + vector + graph search |
@@ -268,7 +315,7 @@ Channel ablations on commit queries: removing graph expansion costs 3–15pt rec
 - **Files are canonical** — all entities are Markdown files. The SQLite DB is a derived index, disposable and rebuildable.
 - **Code-aware** — tree-sitter indexes source code as first-class graph entities. Supported languages: Rust, Python, Go, JavaScript, TypeScript, TSX, Bash.
 - **Graceful degradation** — works without ML models in FTS-only mode.
-- **Local-first** — no cloud, no telemetry, no accounts. The only network access is optional model downloads.
+- **Local-first** — no cloud, no telemetry, no accounts. Network access happens only on explicit user action: model downloads and `cogz update` checks.
 
 See [Architecture](docs/design/architecture.md) for the full system design.
 
@@ -276,13 +323,13 @@ See [Architecture](docs/design/architecture.md) for the full system design.
 
 | Platform | Support | Embeddings | FTS-only | Install |
 |---|---|---|---|---|
-| Linux x86_64 | Full | Auto-download | Yes | `install.sh` |
-| Linux aarch64 | Full | Auto-download | Yes | `install.sh` |
-| macOS arm64 (Apple Silicon) | Full | Auto-download | Yes | `install.sh` |
-| macOS x86_64 (Intel) | Not supported | — | — | — |
-| Windows x86_64 | Full | Auto-download | Yes | `install.ps1` or `install.sh` (Git Bash) |
+| Linux x86_64 | Full | Auto-download | Yes | `install.sh` or npm |
+| Linux aarch64 | Full | Auto-download | Yes | `install.sh` or npm |
+| macOS arm64 (Apple Silicon) | Full | Auto-download | Yes | `install.sh` or npm |
+| macOS x86_64 (Intel) | Via Rosetta 2 | Auto-download | Yes | npm (arm64 binary under Rosetta) |
+| Windows x86_64 | Full | Auto-download | Yes | `install.ps1`, `install.sh` (Git Bash), or npm |
 
-**macOS Intel** is not supported because Microsoft dropped ONNX Runtime macOS Intel binaries after v1.22. Intel Mac users can run the arm64 binary under Rosetta 2 (with a compatible ORT build) or use `cargo install cogz` for FTS-only mode.
+**macOS Intel** has no native build because Microsoft dropped ONNX Runtime macOS Intel binaries after v1.22. The npm launcher resolves darwin-x64 to the arm64 build, which runs under Rosetta 2 — install Rosetta first (`softwareupdate --install-rosetta`) if the machine has never run an arm64 binary.
 
 **Windows 10+** is required (bsdtar is bundled since build 17063, needed for ONNX Runtime auto-extraction).
 
@@ -294,6 +341,7 @@ Cross-platform team collaboration is supported: code entity UUIDs use forward-sl
 - [Getting Started](docs/getting-started.md) — mental model and walkthrough
 - [Configuration](docs/configuration.md) — full `config.toml` reference
 - [CLI Reference](docs/cli-reference.md) — every command and flag
+- [Troubleshooting](docs/troubleshooting.md) — symptom → cause → fix for the failure modes that actually occur
 
 **Integration:**
 - [MCP Tools](docs/integration/mcp-tools.md) — all 15 tool signatures and response shapes

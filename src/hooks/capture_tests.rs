@@ -1,6 +1,7 @@
 //! Tests for hook payload capture.
 
 use super::*;
+use crate::hooks::payload::read_stdin_capped;
 
 #[test]
 fn oversized_payload_still_yields_fields() {
@@ -63,7 +64,7 @@ fn payload_extracts_hook_event_name() {
 }
 
 #[test]
-fn record_only_runs_lifecycle_but_emits_nothing() {
+fn record_only_records_the_event_without_delivering_a_pack() {
     let dir = tempfile::tempdir().unwrap();
     let cogz_dir = dir.path().join(".cogz");
     std::fs::create_dir_all(&cogz_dir).unwrap();
@@ -89,13 +90,29 @@ fn record_only_runs_lifecycle_but_emits_nothing() {
         record_only,
     };
 
+    let counts = || -> (i64, i64, i64) {
+        let storage = Storage::open(&db_path, 384).unwrap();
+        let conn = storage.conn();
+        let q = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        (
+            q("SELECT COUNT(*) FROM events"),
+            q("SELECT COUNT(*) FROM deliveries"),
+            q("SELECT COUNT(*) FROM deliveries WHERE closed = 0"),
+        )
+    };
+
     // A young corpus nudges — without suppression there is an
     // emission to suppress.
-    let plain = run_capture_event(&input(false)).unwrap();
+    let plain = run_capture_event_with(&input(false), Some("")).unwrap();
     assert!(!plain.emission.is_empty());
+    let (events, deliveries, open) = counts();
+    assert_eq!((deliveries, open), (1, 1));
 
-    let suppressed = run_capture_event(&input(true)).unwrap();
+    // Record-only: the event lands, but the open delivery stays open
+    // and no pack the agent never saw is logged as delivered.
+    let suppressed = run_capture_event_with(&input(true), Some("")).unwrap();
     assert_eq!(suppressed.emission, "");
+    assert_eq!(counts(), (events + 1, deliveries, open));
 }
 
 #[test]
@@ -117,7 +134,7 @@ fn hook_json_silent_skip_emits_nothing() {
             hook_format: crate::hooks::format::HookFormat::Claude,
             record_only: false,
         };
-        run_capture_event(&input).expect("silent skip must succeed")
+        run_capture_event_with(&input, Some("")).expect("silent skip must succeed")
     }
 
     let bare = tempfile::tempdir().unwrap();

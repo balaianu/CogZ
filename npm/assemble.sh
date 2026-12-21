@@ -39,7 +39,9 @@ for asset in "${!MAP[@]}"; do
     src="${ASSETS}/${asset}"
     [ -f "${src}" ] || { echo "error: missing asset ${asset}"; exit 1; }
 
-    expected=$(grep "  ${asset}$" "${SUMS}" | awk '{print $1}')
+    # Text mode is `hash  name` (two spaces); Windows Git-bash binary
+    # mode is `hash *name` (one space, asterisk). Match both exactly.
+    expected=$(grep -E "  ${asset}$| \*${asset}$" "${SUMS}" | awk '{print $1}')
     [ -n "${expected}" ] || { echo "error: no SHA256SUMS entry for ${asset}"; exit 1; }
     actual=$(sha256 "${src}" | awk '{print $1}')
     [ "${expected}" = "${actual}" ] || {

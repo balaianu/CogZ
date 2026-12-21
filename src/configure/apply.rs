@@ -8,11 +8,12 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde_json::{Map, Value};
 
+use super::rewrite::{upgrade_json, upgrade_toml};
 use super::{Invocation, Outcome, Patch, merge_json, merge_toml_doc};
 
 /// Read, merge, and write one file. Returns the outcome; parse errors
 /// on an existing file abort rather than clobber.
-pub(super) fn apply(patch: &Patch, inv: &Invocation) -> Result<Outcome> {
+pub(super) fn apply(patch: &Patch, upgrade: &Upgrade<'_>) -> Result<Outcome> {
     let (path, merged_text, changed) = match patch {
         Patch::Json(path, patch_value) => {
             let existing = read_if_exists(path)?;
@@ -26,7 +27,7 @@ pub(super) fn apply(patch: &Patch, inv: &Invocation) -> Result<Outcome> {
                 None => Value::Object(Map::new()),
             };
             merge_json(&mut base, patch_value.clone());
-            upgrade_json(&mut base, inv);
+            upgrade_json(&mut base, upgrade);
             let new_text = format!("{}\n", serde_json::to_string_pretty(&base).unwrap());
             let changed = existing.as_deref() != Some(new_text.as_str());
             (path, new_text, changed)
@@ -48,7 +49,7 @@ pub(super) fn apply(patch: &Patch, inv: &Invocation) -> Result<Outcome> {
                 .parse()
                 .context("generated TOML patch is invalid")?;
             merge_toml_doc(base.as_table_mut(), patch_doc.as_table());
-            upgrade_toml(base.as_table_mut(), inv);
+            upgrade_toml(base.as_table_mut(), upgrade);
             let new_text = base.to_string();
             let changed = existing.as_deref() != Some(new_text.as_str());
             (path, new_text, changed)
@@ -59,9 +60,33 @@ pub(super) fn apply(patch: &Patch, inv: &Invocation) -> Result<Outcome> {
         return Ok(Outcome::Unchanged { path: path.clone() });
     }
 
+    // Write-time symlink refusal. Reading through a symlink is
+    // harmless, and the atomic rename below would replace the link
+    // rather than write through it — but the backup copy *follows*
+    // the link, so a symlinked project config would copy its
+    // target's content into the repository as a committable
+    // `.cogz.bak` file. Dotfile-managed harness configs must be
+    // copies, not links.
+    if path
+        .symlink_metadata()
+        .is_ok_and(|m| m.file_type().is_symlink())
+    {
+        anyhow::bail!(
+            "{} is a symlink — refusing to write: the backup copy would follow the link. \
+             Replace it with a regular file (copy the target's content over the link, \
+             or remove the link first) and re-run.",
+            path.display()
+        );
+    }
     let existed = path.exists();
     if existed {
         let backup = backup_path(path);
+        // fs::copy follows a destination symlink: a clone can carry
+        // `<config>.cogz.bak` as a link and receive the copied content
+        // anywhere on disk — same containment contract as the config
+        // leaf itself.
+        crate::security::ensure_writeable_leaf(&backup)
+            .with_context(|| format!("refusing backup target {}", backup.display()))?;
         fs::copy(path, &backup).with_context(|| {
             format!(
                 "failed to back up {} to {}",
@@ -82,13 +107,84 @@ pub(super) fn apply(patch: &Patch, inv: &Invocation) -> Result<Outcome> {
     })
 }
 
+/// Apply the subtractive half: strip cogz entries from one patch's
+/// file. Same write discipline as `apply` — backup before overwrite,
+/// atomic write, unchanged when nothing is wired. A missing file is
+/// unchanged, not an error.
+pub(super) fn apply_removal(patch: &Patch) -> Result<Outcome> {
+    let (path, is_toml) = match patch {
+        Patch::Json(path, _) => (path, false),
+        Patch::Toml(path, _) => (path, true),
+    };
+    let Some(existing) = read_if_exists(path)? else {
+        return Ok(Outcome::Unchanged { path: path.clone() });
+    };
+    let stripped = if is_toml {
+        super::remove::strip_toml_str(&existing)
+    } else {
+        super::remove::strip_json_str(&existing)
+    };
+    let Some((new_text, changed)) = stripped else {
+        anyhow::bail!(
+            "existing {} is not valid {} — fix or remove it",
+            path.display(),
+            if is_toml { "TOML" } else { "JSON" }
+        );
+    };
+    if !changed {
+        return Ok(Outcome::Unchanged { path: path.clone() });
+    }
+    if path
+        .symlink_metadata()
+        .is_ok_and(|m| m.file_type().is_symlink())
+    {
+        anyhow::bail!(
+            "{} is a symlink — refusing to write: the backup copy would follow the link. \
+             Replace it with a regular file and re-run.",
+            path.display()
+        );
+    }
+    // A file stripped down to an empty object carried nothing but
+    // cogz wiring — remove it outright rather than leave a husk
+    // configure's merge side would never have written.
+    let emptied = if is_toml {
+        new_text.trim().is_empty()
+    } else {
+        matches!(new_text.trim(), "{}" | "[]")
+    };
+    let backup = backup_path(path);
+    crate::security::ensure_writeable_leaf(&backup)
+        .with_context(|| format!("refusing backup target {}", backup.display()))?;
+    fs::copy(path, &backup).with_context(|| {
+        format!(
+            "failed to back up {} to {}",
+            path.display(),
+            backup.display()
+        )
+    })?;
+    if emptied {
+        fs::remove_file(path)
+            .with_context(|| format!("failed to remove emptied {}", path.display()))?;
+    } else {
+        crate::files::atomic::atomic_write(path, new_text.as_bytes())
+            .with_context(|| format!("failed to write {}", path.display()))?;
+    }
+    Ok(Outcome::Written {
+        path: path.clone(),
+        backed_up: true,
+    })
+}
+
 /// First backup is `<file>.cogz.bak`; if that already exists (a
 /// previous run's snapshot of the user's hand edits), write
 /// `<file>.cogz.bak.<unix-seconds>` so earlier backups survive.
 fn backup_path(path: &Path) -> PathBuf {
     let name = path.file_name().unwrap().to_string_lossy();
     let plain = path.with_file_name(format!("{name}.cogz.bak"));
-    if !plain.exists() {
+    // symlink_metadata, not exists(): a dangling symlink must count as
+    // occupied — it reads as absent through the link but writing the
+    // backup would still follow it.
+    if plain.symlink_metadata().is_err() {
         return plain;
     }
     let ts = std::time::SystemTime::now()
@@ -103,7 +199,7 @@ fn backup_path(path: &Path) -> PathBuf {
             format!("{ts}.{i}")
         };
         let candidate = path.with_file_name(format!("{name}.cogz.bak.{suffix}"));
-        if !candidate.exists() {
+        if candidate.symlink_metadata().is_err() {
             return candidate;
         }
     }
@@ -118,67 +214,17 @@ fn read_if_exists(path: &Path) -> Result<Option<String>> {
     }
 }
 
-// ─── Bare-argv0 upgrade ───────────────────────────────────────────
+// ─── argv0 upgrade ────────────────────────────────────────────────
 
-/// Rewrite a `command` value whose argv[0] is the literal `cogz` to
-/// invoke the configured invocation instead. A bare `cogz` resolves via PATH, which hook
-/// runtimes often lack — dedup counts such entries as wired, so
-/// repair must happen here post-merge rather than by appending. Only
-/// the argv[0] token changes: flags, wrappers, and non-cogz commands
-/// are left exactly as the user wrote them.
-fn rewrite_argv0(s: &str, inv: &Invocation) -> Option<String> {
-    // An MCP `command` scalar is a single argv[0] — it cannot express
-    // the multi-token npx prefix, so npm mode rewrites hook command
-    // strings (which always carry capture-event) and leaves MCP
-    // scalars as the user wrote them.
-    if inv.is_npm() && !s.contains("capture-event") {
-        return None;
-    }
-    if s == "cogz" {
-        return Some(inv.shell_prefix());
-    }
-    let rest = s.strip_prefix("cogz ")?;
-    Some(format!("{} {rest}", inv.shell_prefix()))
-}
-
-fn upgrade_json(v: &mut Value, inv: &Invocation) {
-    match v {
-        Value::Object(map) => {
-            for (k, item) in map.iter_mut() {
-                if k == "command" {
-                    if let Some(s) = item.as_str()
-                        && let Some(new) = rewrite_argv0(s, inv)
-                    {
-                        *item = Value::String(new);
-                    }
-                } else {
-                    upgrade_json(item, inv);
-                }
-            }
-        }
-        Value::Array(items) => items.iter_mut().for_each(|i| upgrade_json(i, inv)),
-        _ => {}
-    }
-}
-
-fn upgrade_toml(table: &mut toml_edit::Table, inv: &Invocation) {
-    for (key, item) in table.iter_mut() {
-        if key == "command" {
-            if let Some(s) = item.as_str()
-                && let Some(new) = rewrite_argv0(s, inv)
-            {
-                *item = toml_edit::value(new);
-            }
-        } else {
-            match item {
-                toml_edit::Item::Table(t) => upgrade_toml(t, inv),
-                toml_edit::Item::ArrayOfTables(arrays) => {
-                    for t in arrays.iter_mut() {
-                        upgrade_toml(t, inv);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
+/// How existing cogz commands are rewritten after the merge. Dedup
+/// counts any argv[0] variant as wired, so repair happens here rather
+/// than by appending a second entry.
+pub(super) enum Upgrade<'a> {
+    /// User-scope files: a bare `cogz` resolves via PATH, which hook
+    /// runtimes often lack, so it becomes the configured invocation —
+    /// the absolute binary path, or the pinned npx spec under npm.
+    ToAbsolute { inv: &'a Invocation },
+    /// Project-scope files are committed: an argv[0] naming this
+    /// machine's binary becomes the portable `cogz`.
+    ToPortable { local_bin: &'a str },
 }

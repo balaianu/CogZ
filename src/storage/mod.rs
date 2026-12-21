@@ -10,6 +10,7 @@ pub mod edges;
 pub mod embeddings;
 pub mod events;
 pub mod graph;
+pub mod graph_orphans;
 pub mod graph_queries;
 pub mod mining;
 pub mod mining_signals;
@@ -45,6 +46,8 @@ pub enum StorageError {
     SchemaVersionMismatch { db: u32, expected: u32 },
     #[error("canonical file lock failed: {0}")]
     FileLock(#[source] std::io::Error),
+    #[error("refusing to write through symlink: {0}")]
+    SymlinkLeaf(std::path::PathBuf),
     #[error("failed to read entity file {path}: {source}")]
     EntityFileRead {
         path: std::path::PathBuf,
@@ -60,6 +63,10 @@ pub enum StorageError {
         path: std::path::PathBuf,
         source: Box<crate::files::SyncError>,
     },
+    #[error(
+        "rows deleted, but the WAL checkpoint is busy — a concurrent reader pins erased content in the WAL. Close other cogz processes (agents, MCP servers) and re-run the purge to complete erasure"
+    )]
+    PurgeWalBusy,
     #[error("entity {entity_id} contains a suspected {kind} — refusing to write it to a rule file")]
     SecretInContent {
         entity_id: String,
@@ -131,6 +138,15 @@ pub struct Storage {
     lock_file: Option<std::fs::File>,
 }
 
+/// Whether opening `path` would run schema migrations. Reads
+/// `user_version` on a read-only connection, so it never waits on or
+/// takes the write lock a running migration holds.
+pub fn needs_migration(path: &Path) -> Result<bool, StorageError> {
+    let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let version: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    Ok(version < schema::SCHEMA_VERSION)
+}
+
 impl Storage {
     /// Open or create a database at the given path.
     ///
@@ -147,6 +163,12 @@ impl Storage {
                 && let Err(e) = std::fs::create_dir_all(parent)
             {
                 tracing::warn!("failed to create DB directory {}: {}", parent.display(), e);
+            }
+            // A symlinked db leaf spills migrations and content outside
+            // containment — `.cogz` is partially committed, so a clone
+            // can carry the link.
+            if crate::security::ensure_writeable_leaf(path).is_err() {
+                return Err(StorageError::SymlinkLeaf(path.to_path_buf()));
             }
             Connection::open(path)?
         };
@@ -175,13 +197,14 @@ impl Storage {
             None
         } else {
             let lock_path = path.parent().unwrap_or(Path::new(".")).join(".lock");
-            match std::fs::OpenOptions::new()
-                .create(true)
-                .read(true)
-                .write(true)
-                .truncate(false)
-                .open(&lock_path)
-            {
+            match crate::security::ensure_writeable_leaf(&lock_path).and_then(|()| {
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .read(true)
+                    .write(true)
+                    .truncate(false)
+                    .open(&lock_path)
+            }) {
                 Ok(f) => Some(f),
                 Err(e) => {
                     tracing::warn!(
@@ -273,6 +296,7 @@ impl Storage {
 /// after `timeout` of contention — same contract as `file_lock()`.
 pub fn lock_repo_file(db_path: &Path) -> std::io::Result<std::fs::File> {
     let lock_path = db_path.parent().unwrap_or(Path::new(".")).join(".lock");
+    crate::security::ensure_writeable_leaf(&lock_path)?;
     let file = std::fs::OpenOptions::new()
         .create(true)
         .read(true)

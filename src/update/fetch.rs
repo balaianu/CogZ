@@ -105,7 +105,11 @@ pub(super) fn sha256_file(path: &Path) -> Result<String, UpdateError> {
 pub(super) fn find_checksum(sums_content: &str, asset_name: &str) -> Option<String> {
     for line in sums_content.lines() {
         let parts: Vec<&str> = line.split_whitespace().collect();
-        if parts.len() == 2 && parts[1] == asset_name {
+        // GNU/BSD sha256sum emits `hash  name`, but the Windows
+        // Git-bash build marks binary mode with a `*` prefix:
+        // `hash *name`. Both are the same entry.
+        let name = parts.get(1).map(|n| n.strip_prefix('*').unwrap_or(n));
+        if parts.len() == 2 && name == Some(asset_name) {
             return Some(parts[0].to_string());
         }
     }
@@ -144,6 +148,23 @@ mod tests {
     #[test]
     fn find_checksum_handles_malformed_lines() {
         let sums = "not-a-valid-line\nabc123  cogz-x86_64-unknown-linux-gnu\n";
+        assert_eq!(
+            find_checksum(sums, "cogz-x86_64-unknown-linux-gnu"),
+            Some("abc123".to_string())
+        );
+    }
+
+    #[test]
+    fn find_checksum_tolerates_windows_binary_mode_star() {
+        // Real v0.6.13 SHA256SUMS: the Windows line carries the
+        // binary-mode `*` prefix Git-bash sha256sum emits.
+        let sums =
+            "abc123  cogz-x86_64-unknown-linux-gnu\ndef456 *cogz-x86_64-pc-windows-msvc.exe\n";
+        assert_eq!(
+            find_checksum(sums, "cogz-x86_64-pc-windows-msvc.exe"),
+            Some("def456".to_string())
+        );
+        // And the plain entry still matches exactly.
         assert_eq!(
             find_checksum(sums, "cogz-x86_64-unknown-linux-gnu"),
             Some("abc123".to_string())

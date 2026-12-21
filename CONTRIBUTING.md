@@ -4,7 +4,7 @@ CogZ is a local-first, code-aware engineering cognition runtime written in Rust.
 
 ## Prerequisites
 
-- **Rust 1.88+** (edition 2024)
+- **Rust 1.89+** (edition 2024)
 - **Git**
 - **C compiler** — `rusqlite` bundles SQLite and needs a C toolchain (`gcc`/`clang` on Linux, Xcode CLT on macOS, MSVC on Windows)
 - **~2 GB free RAM** for a release build (LTO + fat codegen-units)
@@ -52,7 +52,7 @@ Before making changes, read `docs/design/architecture.md` and `docs/dev/conventi
 1. **Open an issue** describing the problem or feature.
 2. **Fork and branch** from `master`.
 3. **Write tests** alongside the implementation. Every non-trivial change needs tests — see `docs/dev/testing.md` for guidance.
-4. **Verify:** `cargo build`, `cargo test`, `cargo clippy -- -D warnings`, `cargo fmt --check` all pass.
+4. **Verify:** `cargo build`, `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` all pass.
 5. **Keep commits focused.** One logical change per commit. Write commit messages that explain *why*, not *what*.
 6. **Open a PR** referencing the issue.
 

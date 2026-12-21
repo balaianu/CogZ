@@ -108,6 +108,11 @@ fn pattern_table() {
             SecretKind::CredentialInUri,
         ),
         ("API_TOKEN = abcdefgh1234", SecretKind::GenericCredential),
+        ("DB_PASSWORD=Tr0ub4dor", SecretKind::GenericCredential),
+        (
+            "git+ssh://deploy:hunter2@git.internal/repo",
+            SecretKind::CredentialInUri,
+        ),
     ] {
         let scan = scan_content("", content)
             .unwrap_or_else(|| panic!("expected detection for {content:?}"));
@@ -126,6 +131,9 @@ fn pattern_table() {
         "https://example.com/path",
         "MAX_TOKEN_LEN = 4096",
         "API_KEY = \"abc\"",
+        "dev server: http://localhost:5173/@vite/client",
+        "https://registry.npmjs.org:443/@scope/pkg",
+        "SORT_KEY=created_at",
     ] {
         assert!(
             scan_content("", clean).is_none(),
@@ -200,4 +208,63 @@ fn preview_is_truncated() {
     let result = scan_content("", body).unwrap();
     assert!(result.preview.chars().count() <= 4);
     assert_eq!(result.preview, "ghp_");
+}
+
+#[test]
+fn redaction_skips_matches_the_scanner_rejects() {
+    let text = "SORT_KEY=created_at\nAPI_TOKEN=abcdefgh1234";
+    let out = redact_secrets(text);
+    assert!(out.contains("SORT_KEY=created_at"), "{out}");
+    assert!(!out.contains("abcdefgh1234"), "{out}");
+}
+
+#[test]
+fn padded_base64_value_is_not_missable() {
+    // Base64 padding must not defeat value extraction: the credential
+    // check applies to the value, not the empty fragment after the
+    // trailing '='.
+    let body = "API_TOKEN=abc123xy==";
+    assert_eq!(
+        scan_content("", body).unwrap().kind,
+        SecretKind::GenericCredential
+    );
+}
+
+#[test]
+fn lowercase_only_long_token_is_caught() {
+    // No digits, no uppercase — but 20 chars of single-charset random
+    // lowercase doesn't read as a setting.
+    let body = "API_TOKEN=xqzjvfmrwkpqrsthuv";
+    assert_eq!(
+        scan_content("", body).unwrap().kind,
+        SecretKind::GenericCredential
+    );
+}
+
+#[test]
+fn lowercase_passphrase_is_caught() {
+    let body = "DB_PASSWORD=correcthorsebatterystaple";
+    assert_eq!(
+        scan_content("", body).unwrap().kind,
+        SecretKind::GenericCredential
+    );
+}
+
+#[test]
+fn lowercase_charset_discrimination_avoids_false_positives() {
+    for clean in [
+        // snake_case and hyphenated values break the charset
+        "SORT_KEY=created_at",
+        "FEATURE_FLAG=some-long-feature-name",
+        // paths break the charset
+        "CONFIG_PATH=some/longer/relative/path",
+        // short lowercase words are settings
+        "APP_THEME=light",
+        "RUNTIME_ENV=production",
+    ] {
+        assert!(
+            scan_content("", clean).is_none(),
+            "false positive on {clean:?}"
+        );
+    }
 }

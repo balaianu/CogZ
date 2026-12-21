@@ -8,13 +8,20 @@ pub mod doctor;
 pub mod embed_bg;
 pub mod models;
 pub mod reindex_bg;
+mod reject;
+mod reset;
+mod verify;
 
 use std::path::Path;
 
-use anyhow::Context;
 use cogz::config::Config;
 
 use crate::cli;
+
+pub use reject::run_reject;
+pub use reset::run_reset;
+pub(crate) use verify::run_batch_verify;
+pub use verify::run_verify;
 
 pub use doctor::run_doctor;
 pub use models::{run_models_clean, run_models_download, run_models_list};
@@ -46,7 +53,6 @@ pub(crate) fn load_config(repo: &Path) -> anyhow::Result<(Config, std::path::Pat
     cogz::embed::set_ort_download_allowed(config.embedding.auto_download);
     cogz::embed::set_fts_only(config.embedding.force_fts_only);
     cogz::embed::set_code_embeddings(config.embedding.code_embeddings);
-    cogz::storage::search_terms::set_split_identifiers(config.index.split_identifiers);
     let db_path = cogz::config::resolve_db_path(repo, &config.storage.db_path)?;
     Ok((config, db_path))
 }
@@ -196,6 +202,18 @@ pub fn run_index(repo: &Path, no_download: bool) -> anyhow::Result<()> {
     cogz::embed::set_ort_download_allowed(config.embedding.auto_download && !no_download);
     let cogz_dir = repo.join(".cogz");
     let storage = cogz::storage::Storage::open(&db_path, config.embedding.dimension)?;
+    let rewritten = cogz::storage::search_terms::apply_split_identifiers(
+        &storage.conn(),
+        config.index.split_identifiers,
+    )?;
+    if rewritten > 0 {
+        println!("Rewrote identifier search terms for {rewritten} entities");
+    }
+    match cogz::init::upgrade_gitignore(&cogz_dir) {
+        Ok(true) => println!("Added new ignore patterns to .cogz/.gitignore"),
+        Ok(false) => {}
+        Err(e) => eprintln!("warning: could not update .cogz/.gitignore: {e}"),
+    }
 
     if config.embedding.auto_download && !no_download {
         models::auto_download_models(&config);
@@ -288,6 +306,11 @@ pub fn run_index(repo: &Path, no_download: bool) -> anyhow::Result<()> {
         cogz::index::baseline::update_baseline(&storage, repo);
     }
 
+    // A successful manual index is the breaker's reset path: the
+    // migration it ran is the same one the background worker was
+    // failing, so background spawning resumes.
+    cogz::hooks::reindex::clear_worker_failures(repo);
+
     Ok(())
 }
 
@@ -378,75 +401,6 @@ pub fn run_reindex(repo: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub fn run_reset(repo: &Path, purge: bool, confirm: bool) -> anyhow::Result<()> {
-    let (_config, db_path) = load_config(repo)?;
-    let cogz_dir = repo.join(".cogz");
-    let obs_dir = cogz_dir.join("observations");
-
-    if purge && !confirm {
-        let obs_count = walkdir::WalkDir::new(&obs_dir)
-            .into_iter()
-            .filter_map(|e| e.ok())
-            .filter(|e| e.file_type().is_file())
-            .count();
-        println!("Dry run — pass --confirm to apply.\n");
-        println!("  would drop database: {}", db_path.display());
-        println!(
-            "  would purge {obs_count} observation files in {}",
-            obs_dir.display()
-        );
-        println!("  knowledge, rules, config, and .gitignore are preserved.");
-        return Ok(());
-    }
-
-    // Refuse to run under an active background worker, then take the
-    // canonical write lock — deleting the DB under either is the
-    // corruption window this guards.
-    let _bg_guard = cogz::bg_lock::try_acquire(&cogz_dir).ok_or_else(|| {
-        anyhow::anyhow!(
-            "a background worker is active on this repo — wait for it to finish or check {}",
-            cogz_dir.join(".bg.lock").display()
-        )
-    })?;
-    let _file_guard = cogz::storage::lock_repo_file(&db_path)
-        .context("cannot acquire .cogz/.lock — another cogz process holds it")?;
-
-    // Flush the WAL into the main file before unlinking so a concurrent
-    // reader's committed rows aren't stranded in a deleted -wal.
-    if db_path.exists() {
-        let conn = rusqlite::Connection::open(&db_path)
-            .with_context(|| format!("cannot open {}", db_path.display()))?;
-        conn.pragma_update(None, "busy_timeout", "5000")?;
-        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
-        drop(conn);
-    }
-
-    for suffix in &["", "-wal", "-shm"] {
-        let path = format!("{}{}", db_path.display(), suffix);
-        let path = std::path::Path::new(&path);
-        if path.exists() {
-            std::fs::remove_file(path)?;
-        }
-    }
-    println!("Dropped database: {}", db_path.display());
-
-    if purge {
-        if obs_dir.exists() {
-            std::fs::remove_dir_all(&obs_dir)?;
-            std::fs::create_dir_all(&obs_dir)?;
-            println!("Purged observations: {}", obs_dir.display());
-        }
-        println!("\n  Knowledge, rules, config, and .gitignore preserved.");
-    }
-
-    println!("\nRun `cogz index` to rebuild the database from files.");
-    println!(
-        "Restart any running `cogz mcp-stdio` servers — they hold a handle to the deleted DB file."
-    );
-
-    Ok(())
-}
-
 pub fn run_consolidate(repo: &Path, dry_run: bool) -> anyhow::Result<()> {
     let (config, db_path) = load_config(repo)?;
     let cogz_dir = repo.join(".cogz");
@@ -526,117 +480,6 @@ pub fn run_consolidate(repo: &Path, dry_run: bool) -> anyhow::Result<()> {
 
     Ok(())
 }
-
-pub fn run_verify(
-    repo: &Path,
-    entity_id: Option<&str>,
-    selection: Option<cogz::index::drift::VerifySelection>,
-    allow_dead_refs: bool,
-) -> anyhow::Result<()> {
-    let (config, db_path) = load_config(repo)?;
-    let cogz_dir = repo.join(".cogz");
-
-    if !db_path.exists() {
-        anyhow::bail!(
-            "Database not found at {}. Run `cogz index` first.",
-            db_path.display()
-        );
-    }
-
-    let storage = cogz::storage::Storage::open(&db_path, config.embedding.dimension)?;
-    let opts = cogz::index::drift::VerifyOptions { allow_dead_refs };
-
-    if let Some(selection) = selection {
-        return run_batch_verify(&storage, &cogz_dir, selection, &opts);
-    }
-
-    let entity_id = entity_id
-        .ok_or_else(|| anyhow::anyhow!("verify needs an entity id or a selection flag"))?;
-    let out = cogz::index::drift::verify_entity(&storage, &cogz_dir, entity_id, &opts)?;
-
-    println!(
-        "Verified {entity_id}: {}/{} reference(s) resolved{}{}",
-        out.resolved,
-        out.resolved + out.dead_refs.len(),
-        if out.reactivated {
-            ", entity reactivated (stale → active)"
-        } else {
-            ""
-        },
-        if out.dead_refs.is_empty() {
-            String::new()
-        } else {
-            format!(", dead refs: {}", out.dead_refs.join(", "))
-        },
-    );
-    if !out.reactivated && !out.dead_refs.is_empty() {
-        println!("  still stale — resolve the dead refs or use `--allow-dead-refs`.");
-    }
-    Ok(())
-}
-
-pub(crate) fn run_batch_verify(
-    storage: &cogz::storage::Storage,
-    cogz_dir: &Path,
-    selection: cogz::index::drift::VerifySelection,
-    opts: &cogz::index::drift::VerifyOptions,
-) -> anyhow::Result<()> {
-    let rows = cogz::index::drift::batch_verify(storage, cogz_dir, selection, opts);
-    let mut verified = 0;
-    let mut reactivated = 0;
-    let mut still_stale = 0;
-    let mut failed = 0;
-    for row in &rows {
-        match &row.outcome {
-            Ok(o) => {
-                verified += 1;
-                if o.reactivated {
-                    reactivated += 1;
-                }
-                if !o.dead_refs.is_empty() {
-                    still_stale += 1;
-                    println!(
-                        "  ~ {} — {}/{} refs resolved, dead: {}",
-                        row.title,
-                        o.resolved,
-                        o.resolved + o.dead_refs.len(),
-                        o.dead_refs.join(", ")
-                    );
-                }
-            }
-            Err(e) => {
-                failed += 1;
-                println!("  ! {} — verify failed: {}", row.title, e);
-            }
-        }
-    }
-    println!(
-        "Batch verify ({}): {} entities — {} verified, {} reactivated{}{}",
-        selection.as_str(),
-        rows.len(),
-        verified,
-        reactivated,
-        if still_stale > 0 {
-            format!(", {still_stale} with dead refs")
-        } else {
-            String::new()
-        },
-        if failed > 0 {
-            format!(", {failed} failed")
-        } else {
-            String::new()
-        },
-    );
-    if still_stale > 0 {
-        println!(
-            "Entries with dead refs stay stale — resolve anchors or `verify <id> --allow-dead-refs`."
-        );
-    }
-    Ok(())
-}
-
-pub mod reject;
-pub use reject::run_reject;
 
 pub use embed_bg::run_embed_bg;
 pub use reindex_bg::run_reindex_bg;

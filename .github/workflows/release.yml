@@ -50,7 +50,7 @@ jobs:
         run: bash scripts/check-file-size.sh
 
       - name: Clippy
-        run: cargo clippy -- -D warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: Test
         run: cargo test --locked
@@ -160,7 +160,7 @@ jobs:
           fi
 
       - name: Upload release asset
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
           body_path: release-notes/${{ github.ref_name }}.md
           files: |
@@ -181,6 +181,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -202,6 +204,7 @@ jobs:
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
 
       - name: Push image
+        id: push
         run: |
           IMAGE=ghcr.io/${{ github.repository_owner }}/cogz
           VER=${{ github.ref_name }}
@@ -211,6 +214,110 @@ jobs:
           docker push $IMAGE:$VER
           docker push $IMAGE:${VER#v}
           docker push $IMAGE:latest
+          DIGEST=$(docker inspect --format '{{index .RepoDigests 0}}' $IMAGE:$VER | cut -d@ -f2)
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+
+      - name: Attest image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.push.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+  npm-publish:
+    needs: [build-and-release, checksums]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # Sigstore signing for npm --provenance.
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          registry-url: "https://registry.npmjs.org"
+
+      # Node 22 bundles npm 10.9.x, which has no OIDC trusted-publishing
+      # logic; 11.21.3 is the final 11.x, pinned rather than floated per
+      # the supply-chain rule. npm >= 11.5.1 auto-detects the GitHub OIDC
+      # environment and
+      # prefers it over NODE_AUTH_TOKEN — upgrading here is what makes
+      # the later token-to-OIDC migration a pure npmjs-side config change
+      # with zero workflow edits. Harmless on the token path meanwhile.
+      - name: Upgrade npm for trusted publishing
+        run: |
+          npm install -g npm@11.21.3
+          npm --version
+
+      - name: Download release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p assets
+          gh release download "${GITHUB_REF_NAME}" \
+            --pattern 'cogz-*' --pattern 'SHA256SUMS' \
+            --dir assets --clobber
+          ls -la assets
+
+      # assemble.sh verifies every binary against SHA256SUMS before
+      # staging — a corrupted or missing asset fails the release here,
+      # not in a user's npx cache.
+      - name: Assemble npm packages
+        run: npm/assemble.sh "${GITHUB_REF_NAME#v}" assets
+
+      # Platform packages first: the main package's optionalDependencies
+      # must resolve the moment it becomes visible on the registry.
+      # Skip-if-exists keeps release re-runs viable: a job retried
+      # after partial success must not die republishing versions that
+      # already made it. npm treats republish as a hard error.
+      - name: Publish platform packages
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          for p in npm/platforms/*/; do
+            name=$(node -p "require('./$p/package.json').name")
+            ver=$(node -p "require('./$p/package.json').version")
+            if npm view "${name}@${ver}" version >/dev/null 2>&1; then
+              echo "${name}@${ver} already published — skipping"
+            else
+              echo "publishing ${name}@${ver}"
+              npm publish --access public --provenance "$p"
+            fi
+          done
+
+      - name: Publish main package
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          name=$(node -p "require('./npm/package.json').name")
+          ver=$(node -p "require('./npm/package.json').version")
+          if npm view "${name}@${ver}" version >/dev/null 2>&1; then
+            echo "${name}@${ver} already published — skipping"
+          else
+            npm publish --access public --provenance ./npm
+          fi
+
+      # End-to-end proof, not just upload success: consume the exact
+      # pinned spec a directory-generated config would use. Registry
+      # propagation lag is real — retry rather than fixed-sleep.
+      - name: Verify the published rail
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          for i in 1 2 3 4 5 6; do
+            if npx -y "@balaianu/cogz@${VER}" --version; then
+              echo "npm rail verified: @balaianu/cogz@${VER} runs"
+              exit 0
+            fi
+            echo "not yet visible (attempt $i) — waiting"
+            sleep 20
+          done
+          echo "::error::published package failed end-to-end verification"
+          exit 1
 
   npm-publish:
     needs: [build-and-release, checksums]
@@ -340,7 +447,7 @@ jobs:
           cat *.sha256 > SHA256SUMS
 
       - name: Upload SHA256SUMS
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
           files: SHA256SUMS
         env:

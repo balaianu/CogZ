@@ -9,10 +9,13 @@
 //! `session_end`, runs consolidation.
 
 pub mod capture;
+mod capture_models;
 pub mod format;
 pub mod handlers;
 pub mod lifecycle;
 pub mod nudge;
+mod pack_record;
+mod payload;
 pub mod reindex;
 
 pub use capture::{CaptureError, CaptureInput, CaptureResult, run_capture_event};

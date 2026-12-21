@@ -17,7 +17,34 @@ use cogz::storage::Storage;
 /// Run the background reindex process. Opens the DB, syncs `.cogz/`
 /// entity files, runs `reindex_code` (git diff + processing + baseline
 /// update), flags stale knowledge, and defers embedding to `embed-bg`.
+///
+/// The outcome drives the failure circuit breaker: an error increments
+/// the consecutive-failure count, success clears it. Hooks read the
+/// count before spawning — repeated failure stops the spawn loop and
+/// surfaces a run-`cogz index`-manually notice instead of a silent
+/// capture blackout.
 pub fn run_reindex_bg(repo: &Path, db_path: &Path) -> anyhow::Result<()> {
+    match run_reindex_bg_inner(repo, db_path) {
+        // Only a worker that actually ran the migration/index pass
+        // proves health. A lock-contended no-op verified nothing —
+        // clearing the breaker on it would let a failing long-running
+        // worker's count get reset by the no-op spawns behind it.
+        Ok(true) => {
+            cogz::hooks::reindex::clear_worker_failures(repo);
+            Ok(())
+        }
+        Ok(false) => Ok(()),
+        Err(e) => {
+            let count = cogz::hooks::reindex::record_worker_failure(repo);
+            eprintln!("reindex-bg: failed ({count} consecutive): {e:#}");
+            Err(e)
+        }
+    }
+}
+
+/// Returns whether real work ran — false only for the lock-contended
+/// early exit, true for every completed pass.
+fn run_reindex_bg_inner(repo: &Path, db_path: &Path) -> anyhow::Result<bool> {
     let cogz_dir = repo.join(".cogz");
     let config_path = cogz_dir.join("config.toml");
 
@@ -27,15 +54,18 @@ pub fn run_reindex_bg(repo: &Path, db_path: &Path) -> anyhow::Result<()> {
         Some(lock) => lock,
         None => {
             eprintln!("reindex-bg: another background worker holds .bg.lock, exiting");
-            return Ok(());
+            return Ok(false);
         }
     };
 
     let config = config::load(&config_path)?;
     cogz::embed::set_fts_only(config.embedding.force_fts_only);
     cogz::embed::set_code_embeddings(config.embedding.code_embeddings);
-    cogz::storage::search_terms::set_split_identifiers(config.index.split_identifiers);
     let storage = Storage::open(db_path, config.embedding.dimension)?;
+    cogz::storage::search_terms::apply_split_identifiers(
+        &storage.conn(),
+        config.index.split_identifiers,
+    )?;
 
     // Sync .cogz/ entity files (knowledge, rules, observations) that
     // may have changed outside of hooks (human edits, git pull).
@@ -91,13 +121,13 @@ pub fn run_reindex_bg(repo: &Path, db_path: &Path) -> anyhow::Result<()> {
     let mut targets = file_targets;
     targets.extend(code_targets);
     if !targets.is_empty() {
-        // `.bg.lock` is already held by this process — an embed-bg
-        // spawn defers to it as the designated worker.
+        // This process holds `.bg.lock`; an embed-bg spawn waits for
+        // it to be released when this process exits.
         let embedded = crate::cli_embed::embed_synced(&storage, &config, &targets, &cogz_dir, true);
         if embedded > 0 {
             eprintln!("reindex-bg: {} embedded", embedded);
         }
     }
 
-    Ok(())
+    Ok(true)
 }

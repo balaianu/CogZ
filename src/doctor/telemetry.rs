@@ -39,10 +39,30 @@ pub fn purge_telemetry(
         entity_usage: count("entity_usage"),
     };
     if confirm {
+        // A plain DELETE leaves prompt and tool text in free pages and
+        // the WAL. secure_delete zeroes freed content, the checkpoint
+        // empties the WAL, and VACUUM rewrites the file without the
+        // freed pages.
         conn.execute_batch(
-            "DELETE FROM entity_usage;
+            "PRAGMA secure_delete = ON;
+             DELETE FROM entity_usage;
              DELETE FROM deliveries;
              DELETE FROM events;",
+        )?;
+        // wal_checkpoint reports a busy outcome as a result row, not
+        // an error — execute_batch would discard it, so the pragma is
+        // queried directly. A busy checkpoint means a concurrent
+        // reader pins the WAL and erased content survives in it: the
+        // purge has not purged, and must say so.
+        let busy = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+            r.get::<_, i64>(0)
+        })?;
+        if busy != 0 {
+            return Err(StorageError::PurgeWalBusy);
+        }
+        conn.execute_batch(
+            "VACUUM;
+             PRAGMA secure_delete = OFF;",
         )?;
     }
     Ok(report)
@@ -90,6 +110,53 @@ mod tests {
         assert_eq!(
             (after.events, after.deliveries, after.entity_usage),
             (0, 0, 0)
+        );
+    }
+
+    #[test]
+    fn confirmed_purge_leaves_no_payload_text_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("cogz.db");
+        let marker = "PURGE-MARKER-7f3a9c";
+        {
+            let storage = Storage::open(&db, 768).unwrap();
+            {
+                let conn = storage.conn();
+                let payload = serde_json::json!({ "prompt": marker.repeat(50) });
+                for _ in 0..20 {
+                    record_event(&conn, EventType::PromptSubmit, None, &payload).unwrap();
+                }
+            }
+            purge_telemetry(&storage, true).unwrap();
+        }
+        for entry in std::fs::read_dir(dir.path()).unwrap().flatten() {
+            let bytes = std::fs::read(entry.path()).unwrap();
+            let found = bytes.windows(marker.len()).any(|w| w == marker.as_bytes());
+            assert!(!found, "payload text survives in {:?}", entry.path());
+        }
+    }
+
+    #[test]
+    fn busy_checkpoint_fails_the_purge_loudly() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("cogz.db");
+        let storage = Storage::open(&db, 768).unwrap();
+        {
+            let conn = storage.conn();
+            record_event(&conn, EventType::PromptSubmit, None, &serde_json::json!({})).unwrap();
+        }
+        // A concurrent reader inside an open read transaction pins
+        // the WAL: the truncating checkpoint cannot finish, and a
+        // purge that cannot empty the WAL has not erased anything —
+        // that must surface as an error, not a silent pass.
+        let reader = rusqlite::Connection::open(&db).unwrap();
+        reader.execute_batch("BEGIN").unwrap();
+        reader
+            .query_row("SELECT COUNT(*) FROM events", [], |r| r.get::<_, i64>(0))
+            .unwrap();
+        assert!(
+            purge_telemetry(&storage, true).is_err(),
+            "purge under a pinned WAL must fail, not silently pass"
         );
     }
 }

@@ -175,6 +175,109 @@ pub fn onnx_relative_path(layout: OnnxLayout) -> &'static str {
     }
 }
 
+/// Pinned SHA-256 hashes for the files of each registered model,
+/// keyed by logical model id: (repo-relative path, hex digest).
+///
+/// These are the supply-chain trust root for model downloads. The
+/// registry sources are community re-exports — a compromised upstream
+/// account could otherwise serve altered ONNX or tokenizer files that
+/// every user would silently load. Verification fails closed: a
+/// mismatching file makes the model unavailable, never a silent load.
+///
+/// Bootstrapped trust-on-first-use from known-good caches (same
+/// posture as Cargo.lock). Models not in this table load with a
+/// loud warning rather than a refusal — custom user models remain
+/// possible — but they are unverified by construction.
+pub fn pinned_files(model_id: &str) -> Option<&'static [(&'static str, &'static str)]> {
+    match model_id {
+        "nomic-ai/CodeRankEmbed-int8" => Some(&[
+            (
+                "onnx/model.onnx",
+                "4eae31d09b1843103a1ebd5e2b2e24b5a5cad441a33906b35b12b1e2ed91d1db",
+            ),
+            (
+                "tokenizer.json",
+                "91f1def9b9391fdabe028cd3f3fcc4efd34e5d1f08c3bf2de513ebb5911a1854",
+            ),
+            (
+                "config.json",
+                "d9cac600c987632c33d61a7ed7f7b3ff0a52e7eb41440b661266a9c88f75ebcd",
+            ),
+        ]),
+        "nomic-ai/CodeRankEmbed" => Some(&[
+            (
+                "onnx/model.onnx",
+                "a5454ae55b5ee6888b8f59f30c645c9da1c6ac887627b84dc62b30064bce9546",
+            ),
+            (
+                "tokenizer.json",
+                "91f1def9b9391fdabe028cd3f3fcc4efd34e5d1f08c3bf2de513ebb5911a1854",
+            ),
+            (
+                "config.json",
+                "96fc4007ae641a67e24cc7410d11f2c42b45cab9ce78bc6a6fd46fd872d5d389",
+            ),
+        ]),
+        "BAAI/bge-base-en-v1.5" => Some(&[
+            (
+                "model_optimized.onnx",
+                "4e556722bc4f65716c544c8a931f1e90fb3f866e5741fd93a96f051d673339c7",
+            ),
+            (
+                "tokenizer.json",
+                "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
+            ),
+            (
+                "config.json",
+                "86f84a5285de7f1ee673f712387219ef1e261ec27dcd870e793a80f9da1aaa3b",
+            ),
+        ]),
+        "BAAI/bge-small-en-v1.5" => Some(&[
+            (
+                "model_optimized.onnx",
+                "51f1bd0addd6e859e42c2c8021a5e5461385bb676a649f4b269aa445449f2431",
+            ),
+            (
+                "tokenizer.json",
+                "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
+            ),
+            (
+                "config.json",
+                "13582bcf2effc85b7bf3d3f5532e686bc1c9ce86bb009d10f0ec33cbe92299dd",
+            ),
+        ]),
+        "cross-encoder/nli-deberta-v3-xsmall" => Some(&[
+            (
+                "onnx/model_quint8_avx2.onnx",
+                "21b14751a95520953bfcc607ceeb617de7cbeaeb6d60f4c8966716c743985337",
+            ),
+            (
+                "tokenizer.json",
+                "5124ef2ead1a10a717703bc436de7f353da76d6340e4587719b42b1693707964",
+            ),
+            (
+                "config.json",
+                "8d9f07bf7ba54a6fc3b1962483056f94c39dcf188db4cf61843e1c88f94b2342",
+            ),
+        ]),
+        "Xenova/nli-deberta-v3-xsmall" => Some(&[
+            (
+                "onnx/model.onnx",
+                "2fd05dda1dd5a078b85857dfa23b751a680d8cc621e2450ea6d50d028eaaf104",
+            ),
+            (
+                "tokenizer.json",
+                "a86f883318afa11c8c10466f1bf4efaeb6ded28a52cbe57217a8fa0d0a2a87df",
+            ),
+            (
+                "config.json",
+                "ec0bd14cc28640326474399cd61d38ccd52b64900228799d0f81debda8c4bc53",
+            ),
+        ]),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

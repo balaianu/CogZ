@@ -22,7 +22,7 @@ cogz init [--repo <path>] [--local-only] [--configure <harnesses>] [--global]
 
 Write host-agent configuration so an agent picks up CogZ's MCP server and lifecycle hooks without hand-editing JSON. Merges into existing config files — other servers' entries and other tools' hooks are preserved, and for TOML (Codex) comments and formatting are kept — and writes a `<file>.cogz.bak` backup before overwriting an existing file. If `.cogz.bak` already exists, the backup goes to `<file>.cogz.bak.<timestamp>` instead of overwriting it. All writes are atomic (temp file + rename). Re-running is idempotent: a file that already matches is reported as already configured and left untouched.
 
-Generated hook commands and MCP `command` fields invoke the absolute path of the running binary (resolved via `current_exe`), not a bare `cogz` — hook runtimes and MCP spawners frequently run with a minimal `PATH`. When re-running against a config written by CogZ ≤0.6.3 (or hand-wired with a bare `cogz`), configure repairs the argv[0] in place: the command's flags and the file's other entries are preserved. Paths containing whitespace are double-quoted in hook command strings; MCP `command` fields carry the raw path.
+The argv[0] written depends on scope. Project files are meant to be committed, so their hook commands and MCP `command` fields invoke `cogz` from `PATH`; re-running repairs entries an earlier release wrote with this machine's absolute binary path. User-level files (`--global`) are machine-local and invoke the absolute path of the running binary (resolved via `current_exe`), because hook runtimes and MCP spawners frequently run with a minimal `PATH`; re-running repairs bare `cogz` entries there. Repairs change only argv[0]: the command's flags and the file's other entries are preserved. When `cogz` is not on the current `PATH`, a project-scope run says so and points to `--global`. In hook command strings, a path containing whitespace or shell-special characters is quoted as one shell word: single quotes on Unix (hooks run under `sh -c`), double quotes on Windows. Entries written with the older double-quote form are requoted on re-run rather than duplicated. MCP `command` fields carry the raw path.
 
 ```
 cogz configure <harnesses> [--repo <path>] [--global]
@@ -34,6 +34,7 @@ cogz configure <harnesses> [--repo <path>] [--global]
 **Flags:**
 - `--repo <path>` — repository root (default: `.`)
 - `--global` — write user-level config (e.g. `~/.claude.json`, `~/.config/devin/config.json`) instead of project files
+- `--remove` — unwire instead of write: strip every cogz MCP server entry and lifecycle hook while preserving all other entries. Recognizes every invocation style (native path, bare `cogz`, npm `npx` shim), so entries written by any install method or older release are found. Same write discipline as the merge side: backup before overwrite, atomic writes, no-op when nothing is wired. Containers emptied by the stripping are pruned bottom-up; a file that carried nothing but cogz wiring is deleted outright (the `.cogz.bak` backup preserves it, so removal is reversible). Hook groups shared with other tools' entries keep the surviving entries.
 
 **Files written (project scope):**
 
@@ -221,7 +222,7 @@ cogz capture-event <event_type> [--repo <path>] [--prompt <text>] [--prompt-file
 - `pre_tool_use` — records event only (audit trail)
 - `post_tool_use` — records event, resolves usage hits on delivered entities; may emit a write-back nudge in hook output when a fresh mined candidate exists
 - `file_save` — records event, triggers single-file code reindex and stale-knowledge flagging if the file is a source file; syncs `.cogz/` file if under `.cogz/`; may emit nudges/drift notices in hook output
-- `session_end` — records event, runs consolidation (promotion + merge), counts mined candidates; may emit notices in hook output
+- `session_end` — records event, runs consolidation (promotion; merge only when the NLI model is loaded, which generated `--fts-only` hooks skip), counts mined candidates; may emit notices in hook output
 - `stop` — records event, no side effects
 
 See [Hooks](integration/hooks.md) for hook configuration examples.
@@ -259,13 +260,14 @@ Remove broken cache files (`.incomplete` files >1h old, empty `refs/main`). Safe
 Health check — DB integrity, model availability, policy violations.
 
 ```
-cogz doctor [--repo <path>] [--prune-observations] [--confirm] [--verify <mode>]
+cogz doctor [--repo <path>] [--prune-observations] [--purge-telemetry] [--confirm] [--verify <mode>]
 ```
 
 **Flags:**
 - `--repo <path>` — repository root (default: `.`)
 - `--prune-observations` — report prunable observations (dry-run)
-- `--confirm` — confirm pruning (deletes content, creates tombstones). Only prunes `rejected` and `superseded` observations older than `retention.observation_prune_after_days`.
+- `--purge-telemetry` — report telemetry row counts (dry-run); see [Hooks](integration/hooks.md) for what is kept.
+- `--confirm` — apply `--prune-observations` (deletes content, creates tombstones; only `rejected` and `superseded` observations older than `retention.observation_prune_after_days`) and/or `--purge-telemetry`. Passing both flags runs both.
 - `--verify <mode>` — run batch verification after the checks (`drifted`, `stale`, `unverified`, or `all`); same engine and output as `cogz verify --<mode>`.
 
 **Checks performed:**
@@ -337,7 +339,13 @@ cogz update [--check]
 **Flags:**
 - `--check` — check if an update is available without downloading or installing. Prints `CogZ is up to date (v...)` or `Update available: v... → v...`.
 
-Without `--check`, downloads the latest release binary, verifies the SHA256 checksum, and atomically replaces the current binary.
+Without `--check`, downloads the latest release binary, verifies it, and atomically replaces the current binary.
+
+Verification is layered:
+
+1. **Checksum** — the binary's SHA-256 must match the release's `SHA256SUMS` entry. A missing manifest is a hard failure, never a skip.
+2. **Build provenance** — the binary must carry a GitHub attestation whose signer certificate is the release workflow of this repository **at the release's own tag** (`release.yml@refs/tags/vX.Y.Z`). The certificate binding — not just the attestation payload — is what is checked, so a bundle minted by someone else's keyless identity cannot pass, and an old build cannot be replayed as a new release. GitHub validates the sigstore cryptography server-side at upload; cogz verifies the identity binding locally.
+3. Attestation verification failure is a hard refusal. `COGZ_UPDATE_SKIP_ATTESTATION=1` bypasses it for environments where the API is unreachable — checksum verification still applies — but the bypass is deliberately undocumented in error output; treat it as a backwards-compatibility escape hatch, not a feature.
 
 ## `cogz reset`
 

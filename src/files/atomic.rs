@@ -42,6 +42,27 @@ pub(crate) fn atomic_write(path: &Path, content: &[u8]) -> Result<(), std::io::E
     Ok(())
 }
 
+/// Copy `src` over `dest` atomically: concurrent readers (another
+/// process `dlopen`ing a shared library, say) see the old file or the
+/// complete new one, never a partial copy.
+pub(crate) fn atomic_copy(src: &Path, dest: &Path) -> Result<(), std::io::Error> {
+    let parent = dest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let stem = dest.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    let temp_path = parent.join(format!(".{stem}.{}.tmp", uuid::Uuid::new_v4()));
+    let result = std::fs::copy(src, &temp_path)
+        .and_then(|_| std::fs::File::open(&temp_path)?.sync_all())
+        .and_then(|()| replace_file(&temp_path, dest));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp_path);
+    }
+    result?;
+    fsync_dir(parent);
+    Ok(())
+}
+
 #[cfg(unix)]
 fn replace_file(temp: &Path, dest: &Path) -> std::io::Result<()> {
     std::fs::rename(temp, dest)
@@ -77,3 +98,30 @@ pub(crate) fn fsync_dir(dir: &Path) {
 
 #[cfg(not(unix))]
 pub(crate) fn fsync_dir(_: &Path) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn atomic_copy_replaces_whole_file_or_leaves_it_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src.so");
+        let dest = dir.path().join("lib.so");
+        std::fs::write(&dest, b"old").unwrap();
+
+        assert!(atomic_copy(&dir.path().join("missing.so"), &dest).is_err());
+        assert_eq!(std::fs::read(&dest).unwrap(), b"old");
+
+        std::fs::write(&src, b"new library bytes").unwrap();
+        atomic_copy(&src, &dest).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"new library bytes");
+
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty());
+    }
+}
