@@ -3,6 +3,8 @@ use std::path::Path;
 
 #[path = "tests_extra.rs"]
 mod tests_extra;
+#[path = "tests_python.rs"]
+mod tests_python;
 
 #[test]
 fn extract_rust_function() {

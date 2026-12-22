@@ -30,6 +30,17 @@ fn extract_python_scope(
 ) {
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
+        // Decorated definitions nest the real function/class under a
+        // decorated_definition node's `definition` field — unwrap or
+        // @deco definitions vanish from the index entirely.
+        let child = if child.kind() == "decorated_definition" {
+            match child.child_by_field_name("definition") {
+                Some(def) => def,
+                None => continue,
+            }
+        } else {
+            child
+        };
         match child.kind() {
             "function_definition" => {
                 if let Some(mut entity) = extract_python_function(&child, source, file_path) {
@@ -169,6 +180,16 @@ fn extract_python_edges_scope(
 ) {
     let mut cursor = node.walk();
     for child in node.named_children(&mut cursor) {
+        // Same decorated_definition unwrap as the entity walker —
+        // otherwise decorated functions contribute no call edges.
+        let child = if child.kind() == "decorated_definition" {
+            match child.child_by_field_name("definition") {
+                Some(def) => def,
+                None => continue,
+            }
+        } else {
+            child
+        };
         match child.kind() {
             "import_statement" | "import_from_statement" => {
                 let mut imp_cursor = child.walk();

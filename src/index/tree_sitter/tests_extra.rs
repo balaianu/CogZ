@@ -361,28 +361,3 @@ pub fn free() {}
     assert!(q.contains(&"Point::new"), "method naming unchanged: {q:?}");
     assert!(q.contains(&"free"), "free fn naming unchanged: {q:?}");
 }
-
-/// Python nested defs — functions and classes inside functions — were
-/// equally invisible.
-#[test]
-fn extract_python_nested_defs() {
-    let code = "
-def outer():
-    def inner():
-        pass
-    class Local:
-        def method(self):
-            pass
-    return inner
-";
-    let entities = extract_entities(Path::new("mod.py"), code, Language::Python);
-    let q: Vec<&str> = entities
-        .iter()
-        .filter(|e| e.entity_type == "function" || e.entity_type == "class")
-        .map(|e| e.properties["qualified_name"].as_str().unwrap())
-        .collect();
-    assert!(q.contains(&"outer"), "{q:?}");
-    assert!(q.contains(&"outer::inner"), "nested fn: {q:?}");
-    assert!(q.contains(&"outer::Local"), "nested class: {q:?}");
-    assert!(q.contains(&"outer::Local::method"), "nested method: {q:?}");
-}
