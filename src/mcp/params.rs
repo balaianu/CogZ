@@ -316,7 +316,7 @@ pub struct SuggestObservationsParams {
 pub struct CaptureEventParams {
     /// Absolute path to the project root containing `.cogz/`.
     pub repo: String,
-    /// Event type: session_start, prompt_submit, pre_tool_use, post_tool_use, file_save, session_end.
+    /// Event type: session_start, prompt_submit, pre_tool_use, post_tool_use, file_save, session_end, stop.
     pub event_type: String,
     /// Prompt text (for prompt_submit).
     #[serde(default)]
