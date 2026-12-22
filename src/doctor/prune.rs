@@ -190,34 +190,43 @@ fn enforce_tombstone_limit(conn: &rusqlite::Connection, max: usize, cogz_dir: &P
         }
     };
 
-    // Fetch file paths before deleting so we can remove the tombstone files.
-    let file_paths: Vec<String> = old_tombstones
-        .iter()
-        .filter_map(|id| {
-            crate::storage::crud::get_entity(conn, id)
-                .ok()
-                .and_then(|e| e.file_path)
-        })
-        .collect();
-
-    let mut removed = 0;
-    match delete_entities_cascade_batch(conn, &old_tombstones) {
-        Ok(n) => removed = n,
-        Err(e) => {
-            tracing::warn!("failed to batch delete tombstones: {}", e);
+    // Files before rows: deleting rows first means a crash or a failed
+    // file deletion leaves canonical tombstone files behind, and the
+    // next sync resurrects the pruned rows from them. Deleting the file
+    // first is convergent — a crash then leaves a row whose file is
+    // gone, which sync treats as a deletion, never a resurrection.
+    // Only rows whose files are actually gone (or never existed) are
+    // deleted; the rest stay for the next enforcement pass.
+    let mut deletable: Vec<String> = Vec::new();
+    for id in &old_tombstones {
+        let file_path = crate::storage::crud::get_entity(conn, id)
+            .ok()
+            .and_then(|e| e.file_path);
+        match file_path {
+            None => deletable.push(id.clone()),
+            Some(fp) => {
+                let path = cogz_dir.join(&fp);
+                if !path.exists() {
+                    deletable.push(id.clone());
+                    continue;
+                }
+                match std::fs::remove_file(&path) {
+                    Ok(()) => deletable.push(id.clone()),
+                    Err(e) => tracing::warn!(
+                        "failed to delete tombstone file {} — row kept for retry: {}",
+                        path.display(),
+                        e
+                    ),
+                }
+            }
         }
     }
 
-    // Delete the tombstone files for permanently removed entities.
-    // This runs while the caller still holds the connection, but file
-    // deletion is fast and non-blocking compared to the read/write
-    // operations in the main prune loop.
-    for fp in &file_paths {
-        let path = cogz_dir.join(fp);
-        if path.exists()
-            && let Err(e) = std::fs::remove_file(&path)
-        {
-            tracing::warn!("failed to delete tombstone file {}: {}", path.display(), e);
+    let mut removed = 0;
+    match delete_entities_cascade_batch(conn, &deletable) {
+        Ok(n) => removed = n,
+        Err(e) => {
+            tracing::warn!("failed to batch delete tombstones: {}", e);
         }
     }
 
