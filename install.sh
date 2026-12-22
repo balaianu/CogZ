@@ -88,7 +88,10 @@ echo "Installing CogZ for ${OS}-${ARCH}..."
 # Fetch the release JSON once — both asset URLs come from it.
 echo "Fetching release metadata..."
 RELEASE_JSON=$(curl -fsSL "${RELEASE_API}")
-DOWNLOAD_URL=$(printf '%s' "${RELEASE_JSON}" | grep -o '"browser_download_url": "[^"]*'"${ASSET}"'"' | head -1 | sed 's/"browser_download_url": "//;s/"$//')
+# JSON whitespace is insignificant — a minified or re-spaced response
+# must parse identically. grep -o emits each match separately even in
+# a single-line body, so multi-asset releases still resolve correctly.
+DOWNLOAD_URL=$(printf '%s' "${RELEASE_JSON}" | grep -oE '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]*'"${ASSET}"'"' | head -1 | sed -E 's/^"browser_download_url"[[:space:]]*:[[:space:]]*"//;s/"$//')
 
 if [ -z "${DOWNLOAD_URL}" ]; then
     echo "Error: could not find ${ASSET} in the release."
@@ -104,7 +107,7 @@ echo "Downloading ${ASSET}..."
 curl -fsSL -o "${TMP_FILE}" "${DOWNLOAD_URL}"
 
 # Verify checksum from SHA256SUMS — missing checksums fail closed.
-CHECKSUM_URL=$(printf '%s' "${RELEASE_JSON}" | grep -o '"browser_download_url": "[^"]*SHA256SUMS"' | head -1 | sed 's/"browser_download_url": "//;s/"$//')
+CHECKSUM_URL=$(printf '%s' "${RELEASE_JSON}" | grep -oE '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]*SHA256SUMS"' | head -1 | sed -E 's/^"browser_download_url"[[:space:]]*:[[:space:]]*"//;s/"$//')
 if [ -z "${CHECKSUM_URL}" ]; then
     echo "Error: SHA256SUMS not found in the release."
     echo "Refusing to install an unverified binary."
