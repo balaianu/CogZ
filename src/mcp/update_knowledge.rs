@@ -190,9 +190,15 @@ pub fn update_knowledge_file(
     {
         let mut conn = storage.conn();
         if let Some(ref emb) = embedding {
+            let pinned = crate::files::content_hash(&entity_file.to_file_content());
             store_embeddings(
                 &mut conn,
-                &[(entity_file.id.clone(), "knowledge".to_string(), emb.clone())],
+                &[(
+                    entity_file.id.clone(),
+                    "knowledge".to_string(),
+                    pinned,
+                    emb.clone(),
+                )],
             );
         }
         let payload = json!({"updated_fields": updated_fields});

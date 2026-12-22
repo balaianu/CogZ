@@ -105,9 +105,15 @@ pub fn write_and_sync(
     let dedup = {
         let mut conn = storage.conn();
         if let Some(ref emb) = embedding {
+            let pinned = crate::files::content_hash(&entity.to_file_content());
             store_embeddings(
                 &mut conn,
-                &[(entity.id.clone(), entity_type.to_string(), emb.clone())],
+                &[(
+                    entity.id.clone(),
+                    entity_type.to_string(),
+                    pinned,
+                    emb.clone(),
+                )],
             );
         }
         check_duplicate(
