@@ -116,11 +116,7 @@ pub(crate) fn serialize_verified(map: &HashMap<String, String>) -> FmValue {
 /// drift row. Full rebuild — the table is small and correctness beats
 /// incrementality here.
 pub(crate) fn recompute(storage: &Storage, declared: &HashMap<String, Vec<String>>) -> DriftStats {
-    let conn = storage.conn();
-    if let Err(e) = conn.execute("DELETE FROM entity_drift", []) {
-        tracing::warn!("drift: failed to clear table: {}", e);
-        return DriftStats::default();
-    }
+    let mut conn = storage.conn();
 
     let entities = knowledge_entities(&conn);
     let target_ids: Vec<String> = declared
@@ -156,6 +152,9 @@ pub(crate) fn recompute(storage: &Storage, declared: &HashMap<String, Vec<String
 
     let mut stats = DriftStats::default();
     let mut drifted: HashSet<String> = HashSet::new();
+    // (entity_id, ref_id, verified_hash, current_hash, cause)
+    type DriftRow = (String, String, Option<String>, Option<String>, &'static str);
+    let mut rows: Vec<DriftRow> = Vec::new();
 
     for (entity_id, properties, _path, _status) in &entities {
         let verified = parse_verified_properties(properties);
@@ -185,26 +184,54 @@ pub(crate) fn recompute(storage: &Storage, declared: &HashMap<String, Vec<String
             } else {
                 continue;
             };
-            if let Err(e) = conn.execute(
-                "INSERT OR REPLACE INTO entity_drift \
-                 (entity_id, code_id, verified_hash, current_hash, cause) \
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                rusqlite::params![
-                    entity_id,
-                    ref_id,
-                    verified_hash,
-                    target.and_then(|t| t.current_hash.as_ref()),
-                    cause
-                ],
-            ) {
-                tracing::warn!("drift: failed to insert row for {}: {}", entity_id, e);
-                continue;
-            }
-            stats.drift_rows += 1;
+            rows.push((
+                entity_id.clone(),
+                ref_id.clone(),
+                verified_hash.cloned(),
+                target.and_then(|t| t.current_hash.clone()),
+                cause,
+            ));
             drifted.insert(entity_id.clone());
         }
     }
 
+    // Delete + rebuild in one transaction: a crash or failure mid-rebuild
+    // rolls back, leaving the previous consistent snapshot instead of a
+    // torn or empty table. Readers never observe a partial rebuild.
+    let tx = match conn.transaction() {
+        Ok(tx) => tx,
+        Err(e) => {
+            tracing::warn!("drift: failed to begin rebuild transaction: {}", e);
+            return DriftStats::default();
+        }
+    };
+    if let Err(e) = tx.execute("DELETE FROM entity_drift", []) {
+        tracing::warn!("drift: failed to clear table: {}", e);
+        return DriftStats::default();
+    }
+    let mut failed = false;
+    for (entity_id, ref_id, verified_hash, current_hash, cause) in &rows {
+        if let Err(e) = tx.execute(
+            "INSERT OR REPLACE INTO entity_drift \
+             (entity_id, code_id, verified_hash, current_hash, cause) \
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![entity_id, ref_id, verified_hash, current_hash, cause],
+        ) {
+            tracing::warn!("drift: failed to insert row for {}: {}", entity_id, e);
+            failed = true;
+            break;
+        }
+    }
+    if failed {
+        // Dropping the transaction rolls back — prior snapshot survives.
+        return DriftStats::default();
+    }
+    if let Err(e) = tx.commit() {
+        tracing::warn!("drift: failed to commit rebuild: {}", e);
+        return DriftStats::default();
+    }
+
+    stats.drift_rows = rows.len();
     stats.entities_with_drift = drifted.len();
     stats
 }
