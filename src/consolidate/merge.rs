@@ -259,12 +259,22 @@ fn merge_one(
         "superseded_id": pair.superseded_id,
         "reason": pair.reason,
     });
-    record_event(
+    if let Err(e) = record_event(
         &conn,
         EventType::KnowledgeMerged,
         Some(&root_survivor),
         &payload,
-    )?;
+    ) {
+        // The state change already succeeded — a journaling failure must
+        // not report the merge as failed: a retry would be skipped as
+        // already-superseded and the journal would contradict reality.
+        tracing::warn!(
+            "merge {} → {} succeeded but event journaling failed: {}",
+            pair.superseded_id,
+            root_survivor,
+            e
+        );
+    }
 
     Ok(root_survivor)
 }

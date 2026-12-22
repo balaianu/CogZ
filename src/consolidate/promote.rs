@@ -242,7 +242,16 @@ fn promote_one(
         "observation_id": candidate.observation.id,
         "supporting_ids": candidate.supporting_ids,
     });
-    record_event(&conn, EventType::RulePromoted, Some(&rule_id), &payload)?;
+    if let Err(e) = record_event(&conn, EventType::RulePromoted, Some(&rule_id), &payload) {
+        // The promotion state change already succeeded — a journaling
+        // failure must not report failure: the retry would produce a
+        // duplicate rule and the report would contradict reality.
+        tracing::warn!(
+            "promotion of {} succeeded but event journaling failed: {}",
+            rule_id,
+            e
+        );
+    }
 
     Ok(rule_id)
 }
