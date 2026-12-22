@@ -47,7 +47,7 @@ pub fn sync_references(conn: &Connection, entity_file: &EntityFile) -> Result<()
     delete_edges_by_source_and_type(conn, &entity_file.id, "derived_from")?;
     delete_edges_by_source_and_type(conn, &entity_file.id, "superseded_by")?;
 
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timestamps::now_rfc3339();
 
     for ref_id in &entity_file.references {
         let edge = Edge {

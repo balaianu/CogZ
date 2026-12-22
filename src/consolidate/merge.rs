@@ -196,11 +196,14 @@ fn find_merge_candidates(
                 None => continue,
             };
 
-            let (survivor, superseded) = if obs.created_at <= neighbor.created_at {
-                (obs, neighbor)
-            } else {
-                (neighbor, obs)
-            };
+            let (survivor, superseded) =
+                if crate::timestamps::cmp_rfc3339(&obs.created_at, &neighbor.created_at)
+                    != std::cmp::Ordering::Greater
+                {
+                    (obs, neighbor)
+                } else {
+                    (neighbor, obs)
+                };
 
             let pair_key = (survivor.id.clone(), superseded.id.clone());
             if seen_pairs.contains(&pair_key) {

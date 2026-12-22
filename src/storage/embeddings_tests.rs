@@ -225,7 +225,7 @@ fn v9_backfills_vec_rowid_from_existing_embeddings() {
     .unwrap();
     conn.execute("DELETE FROM vec_rowid", []).unwrap();
 
-    super::super::schema::migrate_v9_for_test(&conn);
+    crate::storage::migrations::migrate_v9_for_test(&conn);
 
     let emb = get_embedding(&conn, "legacy").unwrap();
     assert!(emb.is_some(), "backfilled row must resolve via vec_rowid");

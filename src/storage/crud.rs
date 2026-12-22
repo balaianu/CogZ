@@ -106,7 +106,7 @@ pub struct Entity {
 impl Entity {
     /// Create a new active entity with empty properties and default status.
     pub fn new(id: &str, entity_type: &str, title: &str, content: &str) -> Self {
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = crate::timestamps::now_rfc3339();
         Self {
             id: id.to_string(),
             r#type: entity_type.to_string(),
@@ -152,8 +152,8 @@ pub fn insert_entity(conn: &Connection, entity: &Entity) -> Result<(), StorageEr
             entity.file_path,
             entity.status,
             entity.content_hash,
-            entity.created_at,
-            entity.updated_at,
+            crate::timestamps::normalize_rfc3339(&entity.created_at),
+            crate::timestamps::normalize_rfc3339(&entity.updated_at),
             search_terms,
         ],
     )?;
@@ -240,7 +240,7 @@ pub fn update_entity(conn: &Connection, entity: &Entity) -> Result<(), StorageEr
             entity.file_path,
             entity.status,
             entity.content_hash,
-            entity.updated_at,
+            crate::timestamps::normalize_rfc3339(&entity.updated_at),
             search_terms,
         ],
     )?;
@@ -266,7 +266,7 @@ pub fn update_status(conn: &Connection, id: &str, new_status: &str) -> Result<()
 
     super::status::transition_status(&current, new_status)?;
 
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timestamps::now_rfc3339();
     let affected = conn.execute(
         "UPDATE entities SET status = ?2, updated_at = ?3 WHERE id = ?1",
         params![id, new_status, now],
@@ -336,3 +336,6 @@ pub fn row_to_entity(row: &rusqlite::Row<'_>) -> Result<Entity, rusqlite::Error>
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod timestamp_tests;

@@ -2,7 +2,7 @@
 
 CogZ uses SQLite with WAL mode. The schema is versioned via `PRAGMA user_version`. Migrations are forward-only and idempotent.
 
-**Current schema version:** 10
+**Current schema version:** 11
 
 ## Tables
 
@@ -225,6 +225,10 @@ Adds the `vec_rowid` table and backfills it from both vec0 tables — the only d
 ### v10 — `search_terms` FTS column
 
 Adds `entities.search_terms` (default `''`) and recreates `entities_fts` as a three-column FTS table — `(title, content, search_terms)` — with matching triggers and a full `rebuild`. When `index.split_identifiers` is enabled, `insert_entity`/`update_entity` derive camelCase/PascalCase/digit subtokens from the title into `search_terms`, closing the identifier tokenization gap (`verifyAuthToken` was previously a single opaque unicode61 token). Rows written while the flag is off keep `''`; `bm25` weights the column below title and content (`0.5`). The FTS rebuild is linear in content size: measured at 0.07 s for 2.9k entities (4.6 MB of content) and 2.0 s for 86k entities (138 MB). Hooks never run it inline — a `--hook-json` capture that finds a pending migration spawns `reindex-bg` and returns no output.
+
+### v11 — Canonical entity timestamps
+
+Rewrites `entities.created_at`/`updated_at` to fixed-width UTC form (`YYYY-MM-DDTHH:MM:SS.ffffffZ`). Entity timestamps arrive as arbitrary valid RFC 3339 from canonical files — mixed UTC offsets and fractional precision make lexicographic order diverge from instant order, which inverted recency ordering and could pick the wrong merge survivor. After this migration the write funnel in `crud` normalizes every write, so string order remains instant order. Rows that fail to parse are left unchanged.
 
 ## Version checking
 

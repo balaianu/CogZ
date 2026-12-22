@@ -181,7 +181,7 @@ fn v8_normalizes_legacy_timestamps_and_adds_indexes() {
         [],
     )
     .unwrap();
-    migrate_v8(&conn).unwrap();
+    crate::storage::migrations::migrate_v8(&conn).unwrap();
     let ts: String = conn
         .query_row(
             "SELECT created_at FROM events WHERE event_type = 'x'",
@@ -205,4 +205,33 @@ fn v8_normalizes_legacy_timestamps_and_adds_indexes() {
             .unwrap();
         assert_eq!(n, 1, "missing index {name}");
     }
+}
+
+#[test]
+fn v11_migration_normalizes_existing_rows() {
+    // Rows written before the funnel normalized timestamps can carry
+    // arbitrary offsets. The migration rewrites them in place.
+    crate::storage::ensure_vec_extension();
+    let conn = Connection::open_in_memory().unwrap();
+    run_migrations(&conn, 768).unwrap();
+    // Insert raw rows directly, bypassing the normalizing funnel —
+    // this is the state pre-v11 databases are in.
+    conn.execute(
+        "INSERT INTO entities (id, type, title, content, properties, status, created_at, updated_at)
+         VALUES ('raw-1', 'observation', 'T', 'C', '{}', 'active',
+                 '2026-10-13T00:00:00+03:00', '2026-10-12T22:30:00+00:00')",
+        [],
+    )
+    .unwrap();
+    crate::storage::migrations::migrate_v11(&conn).unwrap();
+
+    let (created, updated): (String, String) = conn
+        .query_row(
+            "SELECT created_at, updated_at FROM entities WHERE id = 'raw-1'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(created, "2026-10-12T21:00:00.000000Z");
+    assert_eq!(updated, "2026-10-12T22:30:00.000000Z");
 }

@@ -28,7 +28,7 @@ pub fn mark_code_entities_stale_by_file_paths(
         .map(|_| "?")
         .collect::<Vec<_>>()
         .join(",");
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timestamps::now_rfc3339();
     let mut total = 0;
 
     for chunk in file_paths.chunks(CHUNK_SIZE) {
@@ -97,7 +97,7 @@ pub fn mark_entities_stale_by_ids(
     }
 
     const CHUNK_SIZE: usize = 998;
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timestamps::now_rfc3339();
     let mut total = 0;
 
     for chunk in entity_ids.chunks(CHUNK_SIZE) {
@@ -170,7 +170,7 @@ pub fn tombstone_entity_with_timestamp(
         "UPDATE entities SET content = '', title = NULL, content_hash = NULL, \
          status = 'pruned', updated_at = ?1 \
          WHERE id = ?2 AND status IN ('rejected', 'superseded')",
-        params![updated_at, id],
+        params![crate::timestamps::normalize_rfc3339(updated_at), id],
     )?;
     if affected == 0 {
         // Either the entity doesn't exist or it's not in a prunable

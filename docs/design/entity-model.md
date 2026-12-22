@@ -34,6 +34,8 @@ The frontmatter parser is a hand-rolled YAML subset (`src/files/frontmatter.rs`)
 | `status` | string | yes | Entity status (see state machine below). |
 | `created_at` | RFC 3339 string | yes | Creation timestamp. |
 | `updated_at` | RFC 3339 string | yes | Last modification timestamp. |
+
+Any valid RFC 3339 is accepted in files — mixed UTC offsets and fractional precision included. The database normalizes both fields to fixed-width UTC form (`YYYY-MM-DDTHH:MM:SS.ffffffZ`) at write time, so SQL ordering by these columns is instant ordering; files always keep their verbatim timestamps.
 | `references` | array of strings | yes | UUIDs this entity references. Can be empty. |
 | `volatility` | `living` or `record` | no | Whether the entity is a claim about current state (subject to drift tracking) or immutable dated history (exempt). See Volatility below. |
 

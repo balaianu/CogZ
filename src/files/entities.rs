@@ -85,7 +85,7 @@ pub struct EntityFile {
 impl EntityFile {
     /// Create a new entity file with a fresh UUID and current timestamps.
     pub fn new(title: &str, entity_type: FileEntityType, body: &str) -> Self {
-        let now = chrono::Utc::now().to_rfc3339();
+        let now = crate::timestamps::now_rfc3339();
         let id = Uuid::new_v4().to_string();
         Self {
             id,

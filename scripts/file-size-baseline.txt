@@ -14,7 +14,6 @@
 466 src/search/rank.rs
 440 src/storage/mining_signals.rs
 402 src/storage/mining_tests.rs
-548 src/storage/schema.rs
 666 src/storage/usage.rs
 615 tests/test_code_index.rs
 650 tests/test_consolidation.rs

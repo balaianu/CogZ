@@ -112,7 +112,7 @@ pub fn reject_entity_file(
                 .frontmatter
                 .insert("rejected_reason", FmValue::String(reason.to_string()));
         }
-        entity_file.updated_at = chrono::Utc::now().to_rfc3339();
+        entity_file.updated_at = crate::timestamps::now_rfc3339();
 
         let new_path =
             crate::mcp::helpers::write_entity_file_atomic(&abs_path, &entity_file, cogz_dir)

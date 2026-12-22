@@ -390,7 +390,7 @@ fn sync_inner(storage: &storage::Storage, cogz_dir: &Path) -> SyncResult {
     mark_deleted_as_stale(&tx, &disk_paths, cogz_dir, &mut result);
 
     // Record last index timestamp in meta table.
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timestamps::now_rfc3339();
     if let Err(e) = storage::set_meta(&tx, "last_index", &now) {
         tracing::warn!("failed to record last_index: {}", e);
     }
