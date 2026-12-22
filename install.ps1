@@ -85,6 +85,61 @@ if ($ChecksumAsset) {
     exit 1
 }
 
+# Build-provenance attestation — the independent trust root. The
+# checksum alone is circular: the binary and SHA256SUMS both come from
+# the same release, so an attacker with release-asset write access
+# replaces both. The attestation binds the binary's digest to the
+# release workflow identity through sigstore; the Fulcio
+# certificate's SAN URI cannot be minted without running CI in this
+# repository. Mirror of install.sh and src/update/attestation.rs.
+if ($env:COGZ_UPDATE_SKIP_ATTESTATION -eq "1") {
+    Write-Host "WARNING: COGZ_UPDATE_SKIP_ATTESTATION=1 — installing WITHOUT provenance verification"
+} else {
+    Write-Host "Verifying build attestation..."
+    $TagName = $Release.tag_name
+    if (-not $TagName) {
+        Write-Error "Could not determine release tag — refusing to install unverified binary."
+        Remove-Item $TempFile -Force
+        exit 1
+    }
+    $AttestUrl = "https://api.github.com/repos/$Repo/attestations/sha256:$ActualHash"
+    try {
+        $AttestJson = (Invoke-WebRequest -Uri $AttestUrl -Headers @{ "User-Agent" = "cogz-install"; "Accept" = "application/vnd.github+json" }).Content
+    } catch {
+        Write-Error "Attestation lookup failed — refusing to install unverified binary. (Transient API failures cost a retry, not a bypass.)"
+        Remove-Item $TempFile -Force
+        exit 1
+    }
+
+    $ExpectedSan = "https://github.com/$Repo/.github/workflows/release.yml@refs/tags/$TagName"
+    $SanOk = $false
+    $CertMatches = [regex]::Matches($AttestJson, '"rawBytes"\s*:\s*"([A-Za-z0-9+/=]+)"')
+    foreach ($m in $CertMatches) {
+        $der = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($m.Groups[1].Value))
+        if ($der.Contains($ExpectedSan)) { $SanOk = $true; break }
+    }
+    if (-not $SanOk) {
+        Write-Error "No attestation binds this binary to the release workflow at $TagName. Refusing to install: this is the post-publish tampering posture."
+        Remove-Item $TempFile -Force
+        exit 1
+    }
+
+    # The statement must be about THIS binary — the digest appears as
+    # contiguous hex in the in-toto subject of the decoded payload.
+    $DigestOk = $false
+    $PayloadMatches = [regex]::Matches($AttestJson, '"payload"\s*:\s*"([A-Za-z0-9+/=]+)"')
+    foreach ($m in $PayloadMatches) {
+        $payload = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($m.Groups[1].Value))
+        if ($payload.Contains($ActualHash)) { $DigestOk = $true; break }
+    }
+    if (-not $DigestOk) {
+        Write-Error "Attestation subject does not match the downloaded binary's digest. Refusing to install unverified binary."
+        Remove-Item $TempFile -Force
+        exit 1
+    }
+    Write-Host "Attestation verified: $ExpectedSan"
+}
+
 # Install.
 $DestPath = Join-Path $InstallDir "cogz.exe"
 Move-Item -Path $TempFile -Destination $DestPath -Force
