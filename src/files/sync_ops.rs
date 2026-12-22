@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use crate::files::entities::{EntityFile, FileEntityType, fm_value_to_json};
+use crate::files::entities::{EntityFile, FileEntityType};
 use crate::files::events;
+use crate::files::fm_json::fm_value_to_json;
 use crate::files::sync::{
     SyncAction, SyncError, SyncFailure, SyncResult, content_hash, semantic_hash,
 };
@@ -68,8 +69,15 @@ pub(crate) fn sync_parsed_file(
             // missing (the only DB-only status write: the file can't be
             // updated when it's gone). A restored file is canonical:
             // falling through to Updated resyncs status and re-embeds.
+            // The stored path must match too: a byte-identical moved
+            // file (git mv rules/foo.md rules/bar.md) skipping here
+            // would leave the DB claiming the old path — and the
+            // deleted-file sweep then marks a canonical active entity
+            // stale because that old path is gone. Falling through
+            // resyncs the path with no other cost.
             if existing.content_hash.as_deref() == Some(hash)
                 && existing.status == entity_file.status
+                && existing.file_path.as_deref() == Some(relative_path)
             {
                 return Ok(SyncAction::Skipped);
             }
