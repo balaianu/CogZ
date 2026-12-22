@@ -267,3 +267,122 @@ fn extract_bash_file_entity_always_present() {
     assert_eq!(files[0].title, "run.sh");
     assert_eq!(files[0].properties["language"], "bash");
 }
+
+/// Inline modules — above all `#[cfg(test)] mod tests` — are where a
+/// large share of a Rust codebase's functions live, but extraction
+/// only scanned root-level children, so every one of them was
+/// invisible to search and graph. Teeth: before the fix these
+/// functions simply did not exist as entities.
+#[test]
+fn extract_rust_inline_module_functions() {
+    let code = r#"
+pub fn top_level() {}
+
+mod tests {
+    fn test_one() {}
+    fn test_two() {}
+
+    mod nested {
+        fn deep() {}
+    }
+}
+"#;
+    let entities = extract_entities(Path::new("src/lib.rs"), code, Language::Rust);
+    let funcs: Vec<_> = entities
+        .iter()
+        .filter(|e| e.entity_type == "function")
+        .collect();
+    let qualified: Vec<&str> = funcs
+        .iter()
+        .map(|e| e.properties["qualified_name"].as_str().unwrap())
+        .collect();
+    assert!(
+        qualified.contains(&"top_level"),
+        "top-level fn unchanged: {qualified:?}"
+    );
+    assert!(
+        qualified.contains(&"tests::test_one"),
+        "inline-module fn visible: {qualified:?}"
+    );
+    assert!(
+        qualified.contains(&"tests::test_two"),
+        "inline-module fn visible: {qualified:?}"
+    );
+    assert!(
+        qualified.contains(&"tests::nested::deep"),
+        "nested-module fn visible: {qualified:?}"
+    );
+    // Titles stay bare — qualification lives in qualified_name only.
+    let test_one = funcs
+        .iter()
+        .find(|e| e.properties["qualified_name"] == "tests::test_one")
+        .unwrap();
+    assert_eq!(test_one.title, "test_one");
+}
+
+/// Nested functions are real entities — they carry logic an agent
+/// searching for behavior needs to find — and they get deterministic
+/// collision-free qualified names.
+#[test]
+fn extract_rust_nested_functions() {
+    let code = r#"
+pub fn outer() {
+    fn inner() {}
+    inner();
+}
+"#;
+    let entities = extract_entities(Path::new("src/lib.rs"), code, Language::Rust);
+    let qualified: Vec<&str> = entities
+        .iter()
+        .filter(|e| e.entity_type == "function")
+        .map(|e| e.properties["qualified_name"].as_str().unwrap())
+        .collect();
+    assert!(qualified.contains(&"outer"), "{qualified:?}");
+    assert!(qualified.contains(&"outer::inner"), "{qualified:?}");
+}
+
+/// Top-level qualified names are byte-identical to before the
+/// recursion existed — UUIDs of existing entities must not move.
+#[test]
+fn extract_rust_toplevel_names_unchanged() {
+    let code = r#"
+pub struct Point { x: f64 }
+impl Point {
+    pub fn new() -> Point { Point { x: 0.0 } }
+}
+pub fn free() {}
+"#;
+    let entities = extract_entities(Path::new("src/p.rs"), code, Language::Rust);
+    let q: Vec<&str> = entities
+        .iter()
+        .filter(|e| e.entity_type == "function")
+        .map(|e| e.properties["qualified_name"].as_str().unwrap())
+        .collect();
+    assert!(q.contains(&"Point::new"), "method naming unchanged: {q:?}");
+    assert!(q.contains(&"free"), "free fn naming unchanged: {q:?}");
+}
+
+/// Python nested defs — functions and classes inside functions — were
+/// equally invisible.
+#[test]
+fn extract_python_nested_defs() {
+    let code = "
+def outer():
+    def inner():
+        pass
+    class Local:
+        def method(self):
+            pass
+    return inner
+";
+    let entities = extract_entities(Path::new("mod.py"), code, Language::Python);
+    let q: Vec<&str> = entities
+        .iter()
+        .filter(|e| e.entity_type == "function" || e.entity_type == "class")
+        .map(|e| e.properties["qualified_name"].as_str().unwrap())
+        .collect();
+    assert!(q.contains(&"outer"), "{q:?}");
+    assert!(q.contains(&"outer::inner"), "nested fn: {q:?}");
+    assert!(q.contains(&"outer::Local"), "nested class: {q:?}");
+    assert!(q.contains(&"outer::Local::method"), "nested method: {q:?}");
+}

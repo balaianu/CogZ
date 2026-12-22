@@ -1,6 +1,6 @@
 use tree_sitter::Node;
 
-use super::{RawEdge, node_text, walk_descendants};
+use super::{RawEdge, node_text};
 
 pub(super) fn collect_js_imports(
     node: &Node,
@@ -132,49 +132,172 @@ pub(super) fn collect_js_calls(
     source_name: &str,
     edges: &mut Vec<RawEdge>,
 ) {
-    let mut f = |desc: &Node| {
-        if desc.kind() == "call_expression"
-            && let Some(func_node) = desc.child_by_field_name("function")
-        {
-            let call_name = node_text(&func_node, source).unwrap_or_default();
-            if !call_name.is_empty() {
-                edges.push(RawEdge {
-                    source_type,
-                    source_name: source_name.to_string(),
-                    target_name: call_name,
-                    edge_type: "calls",
-                });
-            }
-        }
-        true
-    };
-    walk_descendants(node, &mut f);
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        collect_js_calls_scoped(&child, source, source_type, source_name, edges);
+    }
 }
 
-/// Collect call edges from variable-declared arrow functions and
-/// function expressions. Iterates `variable_declarator` children,
-/// finds those whose value is an `arrow_function` or
-/// `function_expression`, and collects calls from the function body.
-pub(super) fn collect_js_variable_calls(node: &Node, source: &[u8], edges: &mut Vec<RawEdge>) {
+/// Descend collecting calls, but do not cross into named nested
+/// entities: a nested function declaration or function-valued
+/// variable is its own entity now and owns the calls it makes.
+/// Anonymous callbacks (inline arrows, function expressions passed
+/// as arguments) are not entities — their calls still belong to the
+/// enclosing function, so the walker descends straight through them.
+fn collect_js_calls_scoped(
+    node: &Node,
+    source: &[u8],
+    source_type: &'static str,
+    source_name: &str,
+    edges: &mut Vec<RawEdge>,
+) {
+    match node.kind() {
+        "function_declaration" | "method_definition" => return,
+        "variable_declarator" => {
+            let is_named_fn = node
+                .child_by_field_name("value")
+                .is_some_and(|v| matches!(v.kind(), "arrow_function" | "function_expression"));
+            if is_named_fn {
+                return;
+            }
+        }
+        _ => {}
+    }
+    if node.kind() == "call_expression"
+        && let Some(func_node) = node.child_by_field_name("function")
+    {
+        let call_name = node_text(&func_node, source).unwrap_or_default();
+        if !call_name.is_empty() {
+            edges.push(RawEdge {
+                source_type,
+                source_name: source_name.to_string(),
+                target_name: call_name,
+                edge_type: "calls",
+            });
+        }
+    }
     let mut cursor = node.walk();
-    for decl in node.named_children(&mut cursor) {
-        if decl.kind() != "variable_declarator" {
-            continue;
+    for child in node.named_children(&mut cursor) {
+        collect_js_calls_scoped(&child, source, source_type, source_name, edges);
+    }
+}
+
+// ── Raw edge scope walk ─────────────────────────────────────────
+
+pub(crate) fn extract_javascript_raw_edges(
+    root: &Node,
+    source: &[u8],
+    file_path: &str,
+    edges: &mut Vec<RawEdge>,
+) {
+    extract_js_edges_scope(root, source, file_path, "", edges);
+}
+
+/// Recursive scope walk mirroring entity extraction — calls inside
+/// nested functions, methods, and arrow constants belong to the
+/// entity that makes them, and the same `::` prefixes keep sources
+/// resolvable to the entities the recursive extractor produces.
+fn extract_js_edges_scope(
+    node: &Node,
+    source: &[u8],
+    file_path: &str,
+    prefix: &str,
+    edges: &mut Vec<RawEdge>,
+) {
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        match child.kind() {
+            "import_statement" => {
+                collect_js_imports(&child, source, file_path, edges);
+            }
+            "function_declaration" => {
+                let func_name = child
+                    .child_by_field_name("name")
+                    .and_then(|n| node_text(&n, source))
+                    .unwrap_or_default();
+                if !func_name.is_empty() {
+                    let qualified = format!("{prefix}{func_name}");
+                    collect_js_calls(&child, source, "function", &qualified, edges);
+                    if let Some(body) = child.child_by_field_name("body") {
+                        let nested = format!("{qualified}::");
+                        extract_js_edges_scope(&body, source, file_path, &nested, edges);
+                    }
+                }
+            }
+            "method_definition" => {
+                let method_name = child
+                    .child_by_field_name("name")
+                    .and_then(|n| node_text(&n, source))
+                    .unwrap_or_default();
+                if !method_name.is_empty() {
+                    let qualified = format!("{prefix}{method_name}");
+                    collect_js_calls(&child, source, "function", &qualified, edges);
+                    if let Some(body) = child.child_by_field_name("body") {
+                        let nested = format!("{qualified}::");
+                        extract_js_edges_scope(&body, source, file_path, &nested, edges);
+                    }
+                }
+            }
+            "variable_declaration" | "lexical_declaration" => {
+                let mut decl_cursor = child.walk();
+                for decl in child.named_children(&mut decl_cursor) {
+                    if decl.kind() != "variable_declarator" {
+                        continue;
+                    }
+                    let name = decl
+                        .child_by_field_name("name")
+                        .and_then(|n| node_text(&n, source))
+                        .unwrap_or_default();
+                    let value_node = match decl.child_by_field_name("value") {
+                        Some(v) => v,
+                        None => continue,
+                    };
+                    if name.is_empty()
+                        || !matches!(value_node.kind(), "arrow_function" | "function_expression")
+                    {
+                        continue;
+                    }
+                    let qualified = format!("{prefix}{name}");
+                    collect_js_calls(&value_node, source, "function", &qualified, edges);
+                    if let Some(body) = value_node.child_by_field_name("body") {
+                        let nested = format!("{qualified}::");
+                        extract_js_edges_scope(&body, source, file_path, &nested, edges);
+                    }
+                }
+            }
+            "class_declaration" => {
+                let class_name = child
+                    .child_by_field_name("name")
+                    .and_then(|n| node_text(&n, source))
+                    .unwrap_or_default();
+                let sc_node = child.child_by_field_name("superclass").or_else(|| {
+                    let mut c = child.walk();
+                    child
+                        .named_children(&mut c)
+                        .find(|ch| ch.kind() == "class_heritage")
+                });
+                if let Some(sc_node) = sc_node
+                    && let Some(sc_inner) = sc_node.named_child(0)
+                {
+                    let sc_name = node_text(&sc_inner, source).unwrap_or_default();
+                    if !sc_name.is_empty() && !class_name.is_empty() {
+                        edges.push(RawEdge {
+                            source_type: "class",
+                            source_name: format!("{prefix}{class_name}"),
+                            target_name: sc_name,
+                            edge_type: "extends",
+                        });
+                    }
+                }
+                if let Some(body) = child.child_by_field_name("body") {
+                    let nested = format!("{prefix}{class_name}::");
+                    extract_js_edges_scope(&body, source, file_path, &nested, edges);
+                }
+            }
+            "export_statement" => {
+                extract_js_edges_scope(&child, source, file_path, prefix, edges);
+            }
+            _ => {}
         }
-        let name = match decl
-            .child_by_field_name("name")
-            .and_then(|n| node_text(&n, source))
-        {
-            Some(n) if !n.is_empty() => n,
-            _ => continue,
-        };
-        let value_node = match decl.child_by_field_name("value") {
-            Some(v) => v,
-            None => continue,
-        };
-        if !matches!(value_node.kind(), "arrow_function" | "function_expression") {
-            continue;
-        }
-        collect_js_calls(&value_node, source, "function", &name, edges);
     }
 }

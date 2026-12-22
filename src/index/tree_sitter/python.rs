@@ -3,7 +3,7 @@
 use serde_json::json;
 use tree_sitter::Node;
 
-use super::{CodeEntity, RawEdge, node_text, walk_descendants};
+use super::{CodeEntity, RawEdge, node_text};
 
 pub(super) fn extract_python(
     root: &Node,
@@ -11,22 +11,76 @@ pub(super) fn extract_python(
     file_path: &str,
     entities: &mut Vec<CodeEntity>,
 ) {
-    let mut cursor = root.walk();
-    for child in root.named_children(&mut cursor) {
+    extract_python_scope(root, source, file_path, "", entities);
+}
+
+/// Recursive scope walk: nested defs inside function and class bodies
+/// are real entities — a large share of Python logic lives in inner
+/// functions. `prefix` is the `::`-separated enclosing path, empty at
+/// the root, so top-level and method names (and their derived UUIDs)
+/// are byte-identical to flat extraction: a class body recurses with
+/// the class name as prefix, producing the same `Class::method`
+/// qualified names the flat method extractor produced.
+fn extract_python_scope(
+    node: &Node,
+    source: &[u8],
+    file_path: &str,
+    prefix: &str,
+    entities: &mut Vec<CodeEntity>,
+) {
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
         match child.kind() {
             "function_definition" => {
-                if let Some(entity) = extract_python_function(&child, source, file_path) {
+                if let Some(mut entity) = extract_python_function(&child, source, file_path) {
+                    let bare = entity
+                        .properties
+                        .get("qualified_name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    qualify_python(&mut entity, prefix);
                     entities.push(entity);
+                    if let Some(body) = child.child_by_field_name("body") {
+                        let nested = format!("{prefix}{bare}::");
+                        extract_python_scope(&body, source, file_path, &nested, entities);
+                    }
                 }
             }
             "class_definition" => {
-                if let Some(entity) = extract_python_class(&child, source, file_path) {
+                if let Some(mut entity) = extract_python_class(&child, source, file_path) {
+                    let bare = entity
+                        .properties
+                        .get("qualified_name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    qualify_python(&mut entity, prefix);
                     entities.push(entity);
+                    if let Some(body) = child.child_by_field_name("body") {
+                        let nested = format!("{prefix}{bare}::");
+                        extract_python_scope(&body, source, file_path, &nested, entities);
+                    }
                 }
-                extract_python_class_methods(&child, source, file_path, entities);
             }
             _ => {}
         }
+    }
+}
+
+/// Prefix an entity's qualified_name with its scope path — a no-op
+/// at the root, so flat-extraction names survive unchanged.
+fn qualify_python(entity: &mut CodeEntity, prefix: &str) {
+    if prefix.is_empty() {
+        return;
+    }
+    if let Some(props) = entity.properties.as_object_mut()
+        && let Some(q) = props
+            .get("qualified_name")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+    {
+        props.insert("qualified_name".to_string(), json!(format!("{prefix}{q}")));
     }
 }
 
@@ -90,40 +144,6 @@ fn extract_python_class(node: &Node, source: &[u8], file_path: &str) -> Option<C
     )
 }
 
-fn extract_python_class_methods(
-    class_node: &Node,
-    source: &[u8],
-    file_path: &str,
-    entities: &mut Vec<CodeEntity>,
-) {
-    let body = match class_node.child_by_field_name("body") {
-        Some(b) => b,
-        None => return,
-    };
-    let mut cursor = body.walk();
-    for child in body.named_children(&mut cursor) {
-        if child.kind() == "function_definition"
-            && let Some(mut entity) = extract_python_function(&child, source, file_path)
-        {
-            if let Some(name_node) = class_node.child_by_field_name("name")
-                && let Some(class_name) = node_text(&name_node, source)
-                && let Some(props) = entity.properties.as_object_mut()
-            {
-                let method_name = props
-                    .get("qualified_name")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                props.insert(
-                    "qualified_name".to_string(),
-                    json!(format!("{class_name}::{method_name}")),
-                );
-            }
-            entities.push(entity);
-        }
-    }
-}
-
 // ── Python raw edge extraction ────────────────────────────────────
 
 pub(super) fn extract_python_raw_edges(
@@ -132,13 +152,28 @@ pub(super) fn extract_python_raw_edges(
     file_path: &str,
     edges: &mut Vec<RawEdge>,
 ) {
-    let mut cursor = root.walk();
-    for node in root.named_children(&mut cursor) {
-        match node.kind() {
+    extract_python_edges_scope(root, source, file_path, "", edges);
+}
+
+/// Recursive scope walk mirroring entity extraction — calls inside
+/// nested defs belong to the nested function, and the same `::`
+/// prefixes keep sources resolvable to the entities the recursive
+/// extractor now produces. Methods come out as `Class::method`
+/// because the class body recurses with the class name as prefix.
+fn extract_python_edges_scope(
+    node: &Node,
+    source: &[u8],
+    file_path: &str,
+    prefix: &str,
+    edges: &mut Vec<RawEdge>,
+) {
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        match child.kind() {
             "import_statement" | "import_from_statement" => {
-                let mut imp_cursor = node.walk();
-                for child in node.named_children(&mut imp_cursor) {
-                    let name = node_text(&child, source).unwrap_or_default();
+                let mut imp_cursor = child.walk();
+                for part in child.named_children(&mut imp_cursor) {
+                    let name = node_text(&part, source).unwrap_or_default();
                     if !name.is_empty() {
                         edges.push(RawEdge {
                             source_type: "file",
@@ -150,60 +185,41 @@ pub(super) fn extract_python_raw_edges(
                 }
             }
             "function_definition" => {
-                let func_name = node
+                let func_name = child
                     .child_by_field_name("name")
                     .and_then(|n| node_text(&n, source))
                     .unwrap_or_default();
                 if !func_name.is_empty() {
-                    collect_python_calls(&node, source, "function", &func_name, edges);
+                    let qualified = format!("{prefix}{func_name}");
+                    collect_python_calls(&child, source, "function", &qualified, edges);
+                    if let Some(body) = child.child_by_field_name("body") {
+                        let nested = format!("{qualified}::");
+                        extract_python_edges_scope(&body, source, file_path, &nested, edges);
+                    }
                 }
             }
             "class_definition" => {
-                // extends: class Foo(Bar) → extends from Foo to Bar
-                let class_name = node
+                let class_name = child
                     .child_by_field_name("name")
                     .and_then(|n| node_text(&n, source))
                     .unwrap_or_default();
-                if let Some(sc_node) = node.child_by_field_name("superclasses") {
+                if let Some(sc_node) = child.child_by_field_name("superclasses") {
                     let mut sc_cursor = sc_node.walk();
                     for sc in sc_node.named_children(&mut sc_cursor) {
                         let sc_name = node_text(&sc, source).unwrap_or_default();
                         if !sc_name.is_empty() && !class_name.is_empty() {
                             edges.push(RawEdge {
                                 source_type: "class",
-                                source_name: class_name.clone(),
+                                source_name: format!("{prefix}{class_name}"),
                                 target_name: sc_name,
                                 edge_type: "extends",
                             });
                         }
                     }
                 }
-                // calls from methods inside class. Methods nest in the
-                // class `block` rather than sitting directly under the
-                // class_definition — iterating only direct children
-                // finds none of them.
-                let mut class_cursor = node.walk();
-                for child in node.named_children(&mut class_cursor) {
-                    let methods: Vec<Node> = match child.kind() {
-                        "block" => {
-                            let mut bc = child.walk();
-                            child.named_children(&mut bc).collect()
-                        }
-                        _ => vec![child],
-                    };
-                    for method in methods {
-                        if method.kind() != "function_definition" {
-                            continue;
-                        }
-                        let method_name = method
-                            .child_by_field_name("name")
-                            .and_then(|n| node_text(&n, source))
-                            .unwrap_or_default();
-                        if !method_name.is_empty() {
-                            let qualified = format!("{class_name}::{method_name}");
-                            collect_python_calls(&method, source, "function", &qualified, edges);
-                        }
-                    }
+                if let Some(body) = child.child_by_field_name("body") {
+                    let nested = format!("{prefix}{class_name}::");
+                    extract_python_edges_scope(&body, source, file_path, &nested, edges);
                 }
             }
             _ => {}
@@ -218,21 +234,41 @@ fn collect_python_calls(
     source_name: &str,
     edges: &mut Vec<RawEdge>,
 ) {
-    let mut f = |desc: &Node| {
-        if desc.kind() == "call"
-            && let Some(func_node) = desc.child_by_field_name("function")
-        {
-            let call_name = node_text(&func_node, source).unwrap_or_default();
-            if !call_name.is_empty() {
-                edges.push(RawEdge {
-                    source_type,
-                    source_name: source_name.to_string(),
-                    target_name: call_name,
-                    edge_type: "calls",
-                });
-            }
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        collect_python_calls_scoped(&child, source, source_type, source_name, edges);
+    }
+}
+
+/// Descend collecting calls, but do not cross into nested function
+/// or class bodies: a nested def is its own entity now and owns the
+/// calls it makes — attributing them to the outer def would double
+/// every edge.
+fn collect_python_calls_scoped(
+    node: &Node,
+    source: &[u8],
+    source_type: &'static str,
+    source_name: &str,
+    edges: &mut Vec<RawEdge>,
+) {
+    if node.kind() == "function_definition" || node.kind() == "class_definition" {
+        return;
+    }
+    if node.kind() == "call"
+        && let Some(func_node) = node.child_by_field_name("function")
+    {
+        let call_name = node_text(&func_node, source).unwrap_or_default();
+        if !call_name.is_empty() {
+            edges.push(RawEdge {
+                source_type,
+                source_name: source_name.to_string(),
+                target_name: call_name,
+                edge_type: "calls",
+            });
         }
-        true
-    };
-    walk_descendants(node, &mut f);
+    }
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        collect_python_calls_scoped(&child, source, source_type, source_name, edges);
+    }
 }
