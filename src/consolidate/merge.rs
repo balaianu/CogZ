@@ -11,16 +11,17 @@
 use std::path::{Path, PathBuf};
 
 use crate::config::ConsolidationConfig;
-use crate::consolidate::dedup::confirm_duplicate_nli;
 use crate::embed::NliModel;
-use crate::embed::similarity::l2_to_cosine;
 use crate::files::frontmatter::FmValue;
 use crate::files::{FrontmatterError, read_entity_file, write_entity_file};
 use crate::storage::StorageError;
-use crate::storage::embeddings::get_knowledge_embeddings_batch;
 use crate::storage::events::{EventType, record_event};
-use crate::storage::query::get_entities_by_type;
 use crate::storage::status::transition_status;
+
+use merge_candidates::{MergeCandidate, find_merge_candidates};
+
+#[path = "merge_candidates.rs"]
+mod merge_candidates;
 
 /// Errors from merge operations.
 #[derive(Debug, thiserror::Error)]
@@ -86,11 +87,19 @@ pub fn run_merge(
         return Ok(Vec::new());
     }
 
+    // Oldest-survivor-first: pair order is otherwise query-order
+    // dependent, and processing a junior survivor's pair before its own
+    // supersession writes links to soon-to-be-non-survivors.
+    let mut pairs = pairs;
+    pairs.sort_by(|a, b| {
+        crate::timestamps::cmp_rfc3339(&a.survivor_created_at, &b.survivor_created_at)
+    });
+
     let mut results = Vec::new();
     for pair in pairs {
         match merge_one(storage, cogz_dir, &pair) {
-            Ok(()) => results.push(MergeResult {
-                survivor_id: pair.survivor_id,
+            Ok(root) => results.push(MergeResult {
+                survivor_id: root,
                 superseded_id: pair.superseded_id,
                 reason: pair.reason,
             }),
@@ -117,166 +126,6 @@ pub fn run_merge(
     Ok(results)
 }
 
-/// A merge candidate — two entities deemed duplicates.
-struct MergeCandidate {
-    survivor_id: String,
-    superseded_id: String,
-    reason: String,
-}
-
-/// Find duplicate observation pairs via embedding similarity, confirmed
-/// by max-direction NLI entailment. The earlier-created entity survives;
-/// the later one is superseded.
-///
-/// Embedding similarity (cosine ≥ `dedup_threshold`) finds candidates.
-/// NLI confirmation (`confirm_duplicate_nli` with `dedup_nli_threshold`)
-/// filters out related-but-distinct pairs and contradictions — only
-/// true semantic duplicates survive. When the NLI model is unavailable,
-/// candidates are still reported (for dry-run visibility) but the reason
-/// notes that NLI confirmation was skipped.
-fn find_merge_candidates(
-    storage: &crate::storage::Storage,
-    config: &ConsolidationConfig,
-    nli_model: Option<&dyn NliModel>,
-) -> Result<Vec<MergeCandidate>, StorageError> {
-    use crate::storage::embeddings::{EmbeddingSpace, knn_search_with_type_filter};
-
-    let observations = {
-        let conn = storage.conn();
-        get_entities_by_type(&conn, "observation", Some("active"), 500)?
-    };
-
-    if observations.len() < 2 {
-        return Ok(Vec::new());
-    }
-
-    let mut seen_pairs = std::collections::HashSet::new();
-
-    // Phase 1 — DB work under the mutex: KNN similarity only. NLI
-    // confirmation is pure computation with no DB access and must not
-    // hold the lock: model inference blocks every other user of this
-    // storage for its duration (the entity_helpers write path moves
-    // NLI outside the lock for the same reason).
-    struct Unconfirmed<'a> {
-        survivor: &'a crate::storage::crud::Entity,
-        superseded: &'a crate::storage::crud::Entity,
-        similarity: f64,
-    }
-    let mut unconfirmed: Vec<Unconfirmed> = Vec::new();
-
-    // Acquire the connection once for all KNN searches, instead of
-    // re-acquiring the mutex per observation.
-    let conn = storage.conn();
-
-    // Batch-fetch all embeddings in one query instead of N queries.
-    // Observations use the knowledge embedding space.
-    let obs_ids: Vec<String> = observations.iter().map(|o| o.id.clone()).collect();
-    let embedding_map = get_knowledge_embeddings_batch(&conn, &obs_ids)?;
-
-    for obs in &observations {
-        let own_embedding = match embedding_map.get(&obs.id) {
-            Some(e) => e,
-            None => continue,
-        };
-
-        // KNN search filtered to observations only. Without the type
-        // filter, knowledge entries near an observation could consume
-        // all KNN slots, leaving no observation candidates for merge.
-        let neighbors = match knn_search_with_type_filter(
-            &conn,
-            EmbeddingSpace::Knowledge,
-            own_embedding,
-            10,
-            "observation",
-        ) {
-            Ok(n) => n,
-            Err(_) => continue,
-        };
-
-        for (neighbor_id, distance) in &neighbors {
-            if neighbor_id == &obs.id {
-                continue;
-            }
-            let similarity = l2_to_cosine(*distance as f64);
-            if similarity < config.dedup_threshold {
-                continue;
-            }
-
-            let neighbor = match observations.iter().find(|o| o.id == *neighbor_id) {
-                Some(o) => o,
-                None => continue,
-            };
-
-            let (survivor, superseded) =
-                if crate::timestamps::cmp_rfc3339(&obs.created_at, &neighbor.created_at)
-                    != std::cmp::Ordering::Greater
-                {
-                    (obs, neighbor)
-                } else {
-                    (neighbor, obs)
-                };
-
-            let pair_key = (survivor.id.clone(), superseded.id.clone());
-            if seen_pairs.contains(&pair_key) {
-                continue;
-            }
-            seen_pairs.insert(pair_key);
-
-            unconfirmed.push(Unconfirmed {
-                survivor,
-                superseded,
-                similarity,
-            });
-        }
-    }
-
-    // Phase 2 — NLI confirmation with the mutex released.
-    drop(conn);
-    let mut candidates = Vec::new();
-    for pair in unconfirmed {
-        // NLI confirmation: only merge if both directions entail
-        // each other above the NLI threshold. This filters out
-        // related-but-distinct pairs and contradictions that have
-        // high embedding similarity but aren't true duplicates.
-        let nli_confirmed = confirm_duplicate_nli(
-            nli_model,
-            &pair.survivor.content,
-            &pair.superseded.content,
-            config.dedup_nli_threshold,
-        );
-
-        if !nli_confirmed && nli_model.is_some() {
-            tracing::debug!(
-                "merge candidate {} ↔ {} skipped: NLI not confirmed (sim={:.2})",
-                pair.survivor.id,
-                pair.superseded.id,
-                pair.similarity
-            );
-            continue;
-        }
-
-        let reason = if nli_model.is_some() {
-            format!(
-                "{:.2} embedding similarity (NLI confirmed)",
-                pair.similarity
-            )
-        } else {
-            format!(
-                "{:.2} embedding similarity (NLI unavailable)",
-                pair.similarity
-            )
-        };
-
-        candidates.push(MergeCandidate {
-            survivor_id: pair.survivor.id.clone(),
-            superseded_id: pair.superseded.id.clone(),
-            reason,
-        });
-    }
-
-    Ok(candidates)
-}
-
 /// Resolve a DB-stored file path to an absolute path. DB paths are
 /// stored relative to `.cogz` (e.g. `observations/2026-08/uuid.md`).
 /// The repo root is the parent of `cogz_dir`.
@@ -286,6 +135,42 @@ fn resolve_file_path(file_path: &str, cogz_dir: &Path) -> PathBuf {
     } else {
         cogz_dir.join(file_path)
     }
+}
+
+/// Follow `superseded_by` edges to the root survivor. A merge batch can
+/// designate a survivor that a later merge in the same batch supersedes;
+/// writing the chain link anyway would produce C→B→A chains instead of
+/// every superseded entity pointing at the one survivor. Cycles (which
+/// should not exist) terminate as errors after a bounded hop count.
+fn resolve_root_survivor(
+    conn: &rusqlite::Connection,
+    start_id: &str,
+) -> Result<String, StorageError> {
+    let mut current = start_id.to_string();
+    for _ in 0..8 {
+        let status: String = conn.query_row(
+            "SELECT status FROM entities WHERE id = ?1",
+            rusqlite::params![current],
+            |r| r.get(0),
+        )?;
+        if status != "superseded" {
+            return Ok(current);
+        }
+        let next: Option<String> = conn
+            .query_row(
+                "SELECT target_id FROM edges WHERE source_id = ?1 AND edge_type = 'superseded_by' LIMIT 1",
+                rusqlite::params![current],
+                |r| r.get(0),
+            )
+            .ok();
+        match next {
+            Some(n) if n != current => current = n,
+            _ => return Ok(current),
+        }
+    }
+    Err(StorageError::EntityNotFound(format!(
+        "superseded_by cycle at {start_id}"
+    )))
 }
 
 /// Merge one pair: redirect edges, mark the superseded entity's file
@@ -300,12 +185,18 @@ fn merge_one(
     storage: &crate::storage::Storage,
     cogz_dir: &Path,
     pair: &MergeCandidate,
-) -> Result<(), MergeError> {
+) -> Result<String, MergeError> {
     // 1. Fetch the entity's file path from the DB. Status is NOT
     //    validated here — the snapshot can predate a concurrent write.
-    let superseded_entity = {
+    //    The survivor, however, is resolved through any supersession
+    //    chain right now: a prior merge in this batch may have already
+    //    superseded the designated survivor, and writing the stale link
+    //    would chain this entity to a non-survivor.
+    let (superseded_entity, root_survivor) = {
         let conn = storage.conn();
-        crate::storage::crud::get_entity(&conn, &pair.superseded_id)?
+        let entity = crate::storage::crud::get_entity(&conn, &pair.superseded_id)?;
+        let root = resolve_root_survivor(&conn, &pair.survivor_id)?;
+        (entity, root)
     };
 
     let file_path = superseded_entity
@@ -332,7 +223,7 @@ fn merge_one(
     // Set superseded_by in frontmatter.
     entity_file
         .frontmatter
-        .insert("superseded_by", FmValue::String(pair.survivor_id.clone()));
+        .insert("superseded_by", FmValue::String(root_survivor.clone()));
     entity_file.status = "superseded".to_string();
     entity_file.updated_at = chrono::Utc::now().to_rfc3339();
 
@@ -364,20 +255,24 @@ fn merge_one(
     // 4. Record the merge event.
     let conn = storage.conn();
     let payload = serde_json::json!({
-        "survivor_id": pair.survivor_id,
+        "survivor_id": root_survivor,
         "superseded_id": pair.superseded_id,
         "reason": pair.reason,
     });
     record_event(
         &conn,
         EventType::KnowledgeMerged,
-        Some(&pair.survivor_id),
+        Some(&root_survivor),
         &payload,
     )?;
 
-    Ok(())
+    Ok(root_survivor)
 }
 
 #[cfg(test)]
 #[path = "merge_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "merge_chain_tests.rs"]
+mod chain_tests;
