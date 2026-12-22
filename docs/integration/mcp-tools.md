@@ -275,7 +275,7 @@ Capture a lifecycle event. Called by hook scripts. For `session_start` and `prom
 | Name | Type | Required | Description |
 |---|---|---|---|
 | `repo` | string | yes | Absolute path to project root |
-| `event_type` | string | yes | Event type: `session_start`, `prompt_submit`, `pre_tool_use`, `post_tool_use`, `file_save`, `session_end` |
+| `event_type` | string | yes | Event type: `session_start`, `prompt_submit`, `pre_tool_use`, `post_tool_use`, `file_save`, `session_end`, `stop` (audit trail only) |
 | `prompt` | string | no | Prompt text (for `prompt_submit`) |
 | `tool_name` | string | no | Tool name (for `pre_tool_use`, `post_tool_use`) |
 | `tool_result` | string | no | Tool result summary (for `post_tool_use`) |
