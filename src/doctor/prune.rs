@@ -111,7 +111,24 @@ pub fn run_prune(
     let _file_lock = storage.file_lock()?;
     let mut tombstoned: Vec<(String, String)> = Vec::new();
     for candidate in &candidates {
-        let file_path = cogz_dir.join(&candidate.file_path);
+        // DB-stored paths are not trustworthy: a force-added database
+        // can carry absolute or traversing file_path values, and
+        // joining an absolute path REPLACES the cogz_dir base —
+        // the tombstone write would empty arbitrary files on disk.
+        let rel = std::path::Path::new(&candidate.file_path);
+        let escapes = rel.is_absolute()
+            || rel
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir));
+        if escapes {
+            tracing::warn!(
+                "refusing tombstone write for out-of-containment path {:?} — skipping",
+                candidate.file_path
+            );
+            report.skipped += 1;
+            continue;
+        }
+        let file_path = cogz_dir.join(rel);
         match read_entity_file(&file_path) {
             Ok(mut entity_file) => {
                 entity_file.status = "pruned".to_string();
@@ -205,7 +222,34 @@ fn enforce_tombstone_limit(conn: &rusqlite::Connection, max: usize, cogz_dir: &P
         match file_path {
             None => deletable.push(id.clone()),
             Some(fp) => {
-                let path = cogz_dir.join(&fp);
+                // DB-stored paths are not trustworthy: a force-added
+                // database can carry absolute or traversing file_path
+                // values, and joining them verbatim would delete
+                // arbitrary files outside the repository. Require a
+                // relative, non-escaping path and verify canonical
+                // containment before touching the filesystem.
+                let rel = std::path::Path::new(&fp);
+                let escapes = rel.is_absolute()
+                    || rel
+                        .components()
+                        .any(|c| matches!(c, std::path::Component::ParentDir));
+                if escapes {
+                    tracing::warn!(
+                        "refusing tombstone deletion for out-of-containment path {fp:?} — row kept"
+                    );
+                    continue;
+                }
+                let path = cogz_dir.join(rel);
+                if path.exists()
+                    && let (Ok(canonical_file), Ok(canonical_cogz)) =
+                        (path.canonicalize(), cogz_dir.canonicalize())
+                    && !canonical_file.starts_with(&canonical_cogz)
+                {
+                    tracing::warn!(
+                        "refusing tombstone deletion for symlink-escaping path {fp:?} — row kept"
+                    );
+                    continue;
+                }
                 if !path.exists() {
                     deletable.push(id.clone());
                     continue;
