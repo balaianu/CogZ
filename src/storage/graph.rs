@@ -102,6 +102,65 @@ pub fn get_edges_involving_batch(
     Ok(edges)
 }
 
+/// Budgeted variant for graph expansion. Orders quality-first in SQL —
+/// curated semantic edges before mass structural fan-out, matching
+/// `edge_weight`'s tiers — so truncation keeps the edges most worth
+/// expanding, with a total order for determinism. The limit is a hard
+/// memory bound per hop on hub-node fanout; callers re-sort after
+/// merging chunks, so cross-chunk ordering does not matter.
+pub fn get_edges_involving_batch_budgeted(
+    conn: &Connection,
+    node_ids: &[String],
+    limit: usize,
+) -> Result<Vec<(String, String, String)>, StorageError> {
+    if node_ids.is_empty() || limit == 0 {
+        return Ok(Vec::new());
+    }
+
+    const MAX_VARS: usize = 999;
+    const CHUNK_SIZE: usize = MAX_VARS / 2;
+
+    let mut edges = Vec::new();
+
+    for chunk in node_ids.chunks(CHUNK_SIZE) {
+        if edges.len() >= limit {
+            break;
+        }
+        let remaining = limit - edges.len();
+        let placeholders = (0..chunk.len()).map(|_| "?").collect::<Vec<_>>().join(",");
+        let params: Vec<&dyn rusqlite::ToSql> = chunk
+            .iter()
+            .chain(chunk.iter())
+            .map(|s| s as &dyn rusqlite::ToSql)
+            .collect();
+
+        let sql = format!(
+            "SELECT DISTINCT source_id, target_id, edge_type
+             FROM edges
+             WHERE source_id IN ({placeholders}) OR target_id IN ({placeholders})
+             ORDER BY CASE edge_type
+                 WHEN 'references' THEN 0 WHEN 'supports' THEN 0
+                 WHEN 'contradicts' THEN 0 WHEN 'superseded_by' THEN 0
+                 WHEN 'derived_from' THEN 0 WHEN 'promoted_from' THEN 0
+                 WHEN 'auto_references' THEN 1 ELSE 2 END,
+                 source_id, target_id, edge_type
+             LIMIT {remaining}"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params.as_slice(), |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?;
+        for row in rows {
+            edges.push(row?);
+        }
+    }
+    Ok(edges)
+}
+
 /// Batched references lookup — get `references` edges for a set of
 /// entities in a single query. Returns a map of entity_id → list of
 /// referenced entity IDs. Chunks to respect SQLite variable limits.

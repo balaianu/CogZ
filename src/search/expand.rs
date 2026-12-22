@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::Connection;
 
 use crate::storage::StorageError;
-use crate::storage::graph::get_edges_involving_batch;
+use crate::storage::graph::get_edges_involving_batch_budgeted;
 
 /// Edge-type quality weight, shared by claim ordering and scoring.
 /// Curated semantic edges — a human wrote `references:` in frontmatter —
@@ -29,6 +29,21 @@ pub(crate) fn edge_weight(edge_type: &str) -> f32 {
 /// Graph-first retrieval traverses these plus `auto_references`;
 /// structural edges (`contains`, `imports`) fan out into adjacency
 /// noise while semantic links are high-precision relevance signals.
+/// Total new nodes one expansion may claim across all hops. Output
+/// caps apply after filtering, so discovery needs breadth — but on a
+/// dense graph an unbounded two-hop expansion can materialize a large
+/// fraction of the entity table and then discard nearly all of it.
+/// The budget bounds `visited`, `paths`, and the downstream hydration
+/// batch alike; truncation is deterministic because edge claiming is
+/// quality-sorted before it is budget-limited.
+pub(crate) const EXPANSION_NODE_BUDGET: usize = 1024;
+
+/// Hard bound on edge rows scanned per hop. A hub node can carry
+/// tens of thousands of structural edges; scanning them all to claim
+/// a budgeted handful of nodes is wasted work. Quality-first SQL
+/// ordering means truncation drops structural fan-out first.
+pub(crate) const EXPANSION_EDGE_BUDGET_PER_HOP: usize = 4096;
+
 pub(crate) const CURATED_EDGE_TYPES: &[&str] = &[
     "references",
     "supports",
@@ -97,13 +112,16 @@ pub fn expand_with_paths(
     let mut frontier: Vec<String> = seed_ids.to_vec();
     let mut discovered = Vec::new();
 
+    let mut frontier_exhausted = false;
     for _ in 0..max_hops {
-        if frontier.is_empty() {
+        if frontier.is_empty() || frontier_exhausted {
             break;
         }
 
-        // Single query: all edges where either endpoint is in the frontier
-        let mut edges = get_edges_involving_batch(conn, &frontier)?;
+        // Single budgeted query: quality-first edges where either
+        // endpoint is in the frontier, hard-capped per hop.
+        let mut edges =
+            get_edges_involving_batch_budgeted(conn, &frontier, EXPANSION_EDGE_BUDGET_PER_HOP)?;
         if let Some(allowed) = edge_types {
             edges.retain(|(_, _, t)| allowed.contains(t.as_str()));
         }
@@ -140,6 +158,13 @@ pub fn expand_with_paths(
                 continue;
             };
 
+            // Budget counts every non-seed node ever claimed — once
+            // exhausted, expansion stops entirely. Deterministic: the
+            // quality-first total order decides which nodes survive.
+            if visited.len() >= EXPANSION_NODE_BUDGET + seed_ids.len() {
+                frontier_exhausted = true;
+                break;
+            }
             if visited.insert(neighbor.clone()) {
                 // Every visited node has a paths entry before entering
                 // the frontier, so a missing parent means corrupted

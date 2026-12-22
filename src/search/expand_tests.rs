@@ -139,3 +139,40 @@ fn expand_filters_by_status() {
     .unwrap();
     assert_eq!(results.len(), 1);
 }
+
+/// Hub-and-spoke blowup: one seed with more edges than the node
+/// budget must not materialize the whole graph. Teeth: without a
+/// budget inside the hop, discovery returns every spoke.
+#[test]
+fn expansion_node_budget_bounds_hub_fanout() {
+    let conn = setup();
+    insert_entity(&conn, &Entity::new("hub", "observation", "Hub", "c")).unwrap();
+    let spokes = super::EXPANSION_NODE_BUDGET + 200;
+    for i in 0..spokes {
+        let id = format!("spoke{i:05}");
+        insert_entity(&conn, &Entity::new(&id, "function", &id, "c")).unwrap();
+        insert_edge(&conn, &edge("hub", &id, "calls")).unwrap();
+    }
+
+    let exclude = HashSet::new();
+    let results =
+        expand_with_paths(&conn, &["hub".to_string()], 1, &exclude, None, true, None).unwrap();
+
+    assert!(
+        results.len() <= super::EXPANSION_NODE_BUDGET,
+        "discovery must be bounded: got {}",
+        results.len()
+    );
+    assert!(
+        results.len() > 100,
+        "budget truncation must not cripple normal expansion: got {}",
+        results.len()
+    );
+
+    // Deterministic truncation: same query, same survivors.
+    let again =
+        expand_with_paths(&conn, &["hub".to_string()], 1, &exclude, None, true, None).unwrap();
+    let first_ids: Vec<_> = results.iter().map(|r| r.entity_id.clone()).collect();
+    let second_ids: Vec<_> = again.iter().map(|r| r.entity_id.clone()).collect();
+    assert_eq!(first_ids, second_ids, "truncation must be deterministic");
+}
