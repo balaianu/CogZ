@@ -5,7 +5,6 @@
 //! not clerical errors.
 
 use cogz::config::Config;
-use cogz::index;
 use cogz::storage::{self, Storage};
 
 fn default_index_config() -> cogz::config::IndexConfig {
