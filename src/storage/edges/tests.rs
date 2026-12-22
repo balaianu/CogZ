@@ -172,3 +172,45 @@ fn delete_edges_for_entity_removes_both_directions() {
     // Both edges involving u1 should be gone.
     assert_eq!(count_edges(&conn).unwrap(), 0);
 }
+
+#[test]
+fn budgeted_truncation_keeps_tier0_edges() {
+    // A hub with many mass structural edges and few curated semantic
+    // ones: a tight budget must keep the curated tier — unordered
+    // streaming would otherwise keep whichever rows the scan hits
+    // first.
+    let conn = setup();
+    insert_entity(&conn, &Entity::new("hub", "observation", "H", "c")).unwrap();
+    for i in 0..50 {
+        let id = format!("lo{i}");
+        insert_entity(&conn, &Entity::new(&id, "observation", "L", "c")).unwrap();
+        insert_edge(&conn, &edge("hub", &id, "auto_references")).unwrap();
+    }
+    for i in 0..3 {
+        let id = format!("hi{i}");
+        insert_entity(&conn, &Entity::new(&id, "observation", "T", "c")).unwrap();
+        insert_edge(&conn, &edge("hub", &id, "references")).unwrap();
+    }
+
+    let edges =
+        crate::storage::graph::get_edges_involving_batch_budgeted(&conn, &["hub".to_string()], 10)
+            .unwrap();
+    assert_eq!(edges.len(), 10, "budget must be a hard cap");
+    let tier0 = edges.iter().filter(|(_, _, t)| t == "references").count();
+    assert_eq!(tier0, 3, "all curated edges must survive truncation: {edges:?}");
+}
+
+#[test]
+fn budgeted_limit_zero_and_empty_input() {
+    let conn = setup();
+    assert!(
+        crate::storage::graph::get_edges_involving_batch_budgeted(&conn, &["x".to_string()], 0)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        crate::storage::graph::get_edges_involving_batch_budgeted(&conn, &[], 10)
+            .unwrap()
+            .is_empty()
+    );
+}

@@ -102,12 +102,16 @@ pub fn get_edges_involving_batch(
     Ok(edges)
 }
 
-/// Budgeted variant for graph expansion. Orders quality-first in SQL —
-/// curated semantic edges before mass structural fan-out, matching
-/// `edge_weight`'s tiers — so truncation keeps the edges most worth
-/// expanding, with a total order for determinism. The limit is a hard
-/// memory bound per hop on hub-node fanout; callers re-sort after
-/// merging chunks, so cross-chunk ordering does not matter.
+/// Budgeted variant for graph expansion. Quality-first truncation is
+/// structural, not sorted: tier-0 curated semantic edges are queried
+/// in a first pass, mass structural fan-out in a second, each pass
+/// hard-limited — matching `edge_weight`'s tiers, so the budget keeps
+/// the edges most worth expanding. ORDER-BY-before-LIMIT would force
+/// SQLite to materialize and sort every edge matching a hub frontier
+/// before truncating, which makes the database work itself unbounded
+/// exactly where the budget is needed most; unordered streaming lets
+/// LIMIT terminate the scan early. Callers re-sort after merging
+/// chunks, so result ordering does not matter.
 pub fn get_edges_involving_batch_budgeted(
     conn: &Connection,
     node_ids: &[String],
@@ -122,40 +126,55 @@ pub fn get_edges_involving_batch_budgeted(
 
     let mut edges = Vec::new();
 
-    for chunk in node_ids.chunks(CHUNK_SIZE) {
-        if edges.len() >= limit {
-            break;
-        }
-        let remaining = limit - edges.len();
-        let placeholders = (0..chunk.len()).map(|_| "?").collect::<Vec<_>>().join(",");
-        let params: Vec<&dyn rusqlite::ToSql> = chunk
-            .iter()
-            .chain(chunk.iter())
-            .map(|s| s as &dyn rusqlite::ToSql)
-            .collect();
+    // Tier-0 edge types — curated semantics. Queried in the first
+    // pass so they survive truncation ahead of mass fan-out.
+    const TIER0: &[&str] = &[
+        "references",
+        "supports",
+        "contradicts",
+        "superseded_by",
+        "derived_from",
+        "promoted_from",
+    ];
+    let tier0_list = TIER0.iter().map(|t| format!("'{t}'")).collect::<Vec<_>>().join(",");
 
-        let sql = format!(
-            "SELECT DISTINCT source_id, target_id, edge_type
-             FROM edges
-             WHERE source_id IN ({placeholders}) OR target_id IN ({placeholders})
-             ORDER BY CASE edge_type
-                 WHEN 'references' THEN 0 WHEN 'supports' THEN 0
-                 WHEN 'contradicts' THEN 0 WHEN 'superseded_by' THEN 0
-                 WHEN 'derived_from' THEN 0 WHEN 'promoted_from' THEN 0
-                 WHEN 'auto_references' THEN 1 ELSE 2 END,
-                 source_id, target_id, edge_type
-             LIMIT {remaining}"
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(params.as_slice(), |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })?;
-        for row in rows {
-            edges.push(row?);
+    // Two passes: tier-0 types first, everything else second. Within
+    // each pass, chunks stream unordered under a hard LIMIT — the
+    // scan stops as soon as the budget fills.
+    for tier_filter in [
+        format!("AND edge_type IN ({tier0_list})"),
+        format!("AND edge_type NOT IN ({tier0_list})"),
+    ] {
+        for chunk in node_ids.chunks(CHUNK_SIZE) {
+            if edges.len() >= limit {
+                break;
+            }
+            let remaining = limit - edges.len();
+            let placeholders = (0..chunk.len()).map(|_| "?").collect::<Vec<_>>().join(",");
+            let params: Vec<&dyn rusqlite::ToSql> = chunk
+                .iter()
+                .chain(chunk.iter())
+                .map(|s| s as &dyn rusqlite::ToSql)
+                .collect();
+
+            let sql = format!(
+                "SELECT DISTINCT source_id, target_id, edge_type
+                 FROM edges
+                 WHERE (source_id IN ({placeholders}) OR target_id IN ({placeholders}))
+                 {tier_filter}
+                 LIMIT {remaining}"
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let rows = stmt.query_map(params.as_slice(), |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })?;
+            for row in rows {
+                edges.push(row?);
+            }
         }
     }
     Ok(edges)
