@@ -80,6 +80,12 @@ pub fn write_entity_file_atomic(
         )
     })?;
 
+    // Committed clones can plant symlinked .cogz entity directories
+    // redirecting writes outside the repo — enforce the same
+    // containment guard the non-atomic writer does, before any
+    // create_dir_all or leaf open follows the link.
+    crate::security::containment::ensure_no_symlinked_entity_dirs(initial_path)?;
+
     // If the file already exists and belongs to this entity, it's an
     // update — temp-write + rename via the shared atomic primitive.
     if initial_path.exists()
