@@ -16,7 +16,13 @@ fn setup_storage(dir: &std::path::Path) -> storage::Storage {
 }
 
 fn make_entity(id: &str, etype: &str, title: &str, content: &str) -> Entity {
-    Entity::new(id, etype, title, content)
+    let mut e = Entity::new(id, etype, title, content);
+    // Production rows always carry a content hash — file sync computes
+    // one on every write. A hashless row is a test artifact no
+    // production path creates, and the embedding freshness machinery
+    // is defined in terms of these hashes.
+    e.content_hash = Some(cogz::files::content_hash(content));
+    e
 }
 
 /// Embed entities and store their vectors in one step. Convenience

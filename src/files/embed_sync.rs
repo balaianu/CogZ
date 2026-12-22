@@ -135,8 +135,24 @@ pub fn store_embeddings(
             // Record which bytes the vector was computed from — without
             // it a failed re-embed leaves the old vector permanently
             // authoritative for changed content, because the heal set
-            // only sees entities with no vector at all.
-            if !expected_hash.is_empty()
+            // only sees entities with no vector at all. An unpinning
+            // caller (empty expected hash) still gets stamped with the
+            // entity's current DB hash when one exists: the immediate
+            // transaction holds the write lock from the start, so the
+            // DB hash IS the embedded content's hash — and without the
+            // stamp the entity loops in the heal set forever.
+            let stamp_hash = if expected_hash.is_empty() {
+                tx.query_row(
+                    "SELECT content_hash FROM entities WHERE id = ?1",
+                    params![entity_id],
+                    |r| r.get::<_, Option<String>>(0),
+                )
+                .ok()
+                .flatten()
+            } else {
+                Some(expected_hash.clone())
+            };
+            if let Some(hash) = stamp_hash
                 && let Some(space) =
                     storage::embeddings::EmbeddingSpace::from_entity_type(entity_type)
             {
@@ -146,7 +162,7 @@ pub fn store_embeddings(
                 };
                 if let Err(e) = tx.execute(
                     "INSERT OR REPLACE INTO embedding_content_hash (space, entity_id, content_hash) VALUES (?1, ?2, ?3)",
-                    params![space_name, entity_id, expected_hash],
+                    params![space_name, entity_id, hash],
                 ) {
                     tracing::warn!("failed to record embedding content hash for {}: {}", entity_id, e);
                 }
