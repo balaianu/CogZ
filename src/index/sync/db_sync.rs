@@ -200,7 +200,7 @@ pub(crate) fn mark_stale_code_entities(
     conn: &rusqlite::Connection,
     current_files: &HashMap<String, Vec<String>>,
     failed_paths: &std::collections::HashSet<String>,
-) -> usize {
+) -> (usize, bool) {
     // Find active code entities whose file_path is NOT in current_files
     // and NOT in failed_paths. Files that failed to read are not deleted
     // — their entities must not be marked stale just because of an I/O
@@ -224,14 +224,14 @@ pub(crate) fn mark_stale_code_entities(
         Ok(s) => s,
         Err(e) => {
             tracing::warn!("failed to query code entity file paths: {}", e);
-            return 0;
+            return (0, true);
         }
     };
     let rows = match stmt.query_map(params.as_slice(), |r| r.get::<_, String>(0)) {
         Ok(r) => r,
         Err(e) => {
             tracing::warn!("failed to query code entity file paths: {}", e);
-            return 0;
+            return (0, true);
         }
     };
 
@@ -247,10 +247,13 @@ pub(crate) fn mark_stale_code_entities(
         }
     }
 
-    storage::crud::mark_code_entities_stale_by_file_paths(conn, &stale_paths).unwrap_or_else(|e| {
-        tracing::warn!("failed to mark code entities stale: {e}");
-        0
-    })
+    match storage::crud::mark_code_entities_stale_by_file_paths(conn, &stale_paths) {
+        Ok(n) => (n, false),
+        Err(e) => {
+            tracing::warn!("failed to mark code entities stale: {e}");
+            (0, true)
+        }
+    }
 }
 
 /// Mark code entities as stale for a set of deleted file paths.
@@ -287,9 +290,10 @@ pub fn mark_stale_for_deleted_files(
 pub(crate) fn mark_stale_for_removed_entities(
     conn: &rusqlite::Connection,
     file_to_entity_ids: &HashMap<String, Vec<String>>,
-) -> (usize, Vec<String>) {
+) -> (usize, Vec<String>, bool) {
+    let mut chunk_failures = false;
     if file_to_entity_ids.is_empty() {
-        return (0, Vec::new());
+        return (0, Vec::new(), false);
     }
 
     let new_ids: std::collections::HashSet<String> = file_to_entity_ids
@@ -327,6 +331,7 @@ pub(crate) fn mark_stale_for_removed_entities(
             Ok(s) => s,
             Err(e) => {
                 tracing::warn!("stale-scan prepare failed — chunk skipped: {e}");
+                chunk_failures = true;
                 continue;
             }
         };
@@ -334,6 +339,7 @@ pub(crate) fn mark_stale_for_removed_entities(
             Ok(r) => r,
             Err(e) => {
                 tracing::warn!("stale-scan query failed — chunk skipped: {e}");
+                chunk_failures = true;
                 continue;
             }
         };
@@ -347,7 +353,7 @@ pub(crate) fn mark_stale_for_removed_entities(
     }
 
     if stale_ids.is_empty() {
-        return (0, Vec::new());
+        return (0, Vec::new(), chunk_failures);
     }
 
     // Batch-mark stale via the storage layer (no direct SQL outside storage/).
@@ -355,9 +361,9 @@ pub(crate) fn mark_stale_for_removed_entities(
         Ok(c) => c,
         Err(e) => {
             tracing::warn!("failed to mark removed entities stale: {}", e);
-            return (0, Vec::new());
+            return (0, Vec::new(), true);
         }
     };
 
-    (count, stale_ids)
+    (count, stale_ids, chunk_failures)
 }
