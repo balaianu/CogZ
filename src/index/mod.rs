@@ -159,6 +159,10 @@ pub fn reindex_code(
 ) -> ReindexResult {
     let baseline = baseline::read_baseline(storage);
 
+    // HEAD at pass start: the baseline may only advance to a HEAD that
+    // did not move while the pass ran — see advance_if_head_unchanged.
+    let pass_start_head = detection::head_sha(repo_root);
+
     let changed = detection::detect_changed_files(repo_root, baseline.as_deref());
 
     // Content-aware drift detection: git diff compares against the
@@ -217,7 +221,9 @@ pub fn reindex_code(
                 );
             }
             if files.is_empty() {
-                baseline::update_baseline(storage, repo_root);
+                if let Some(expected) = pass_start_head.as_deref() {
+                    baseline::advance_if_head_unchanged(storage, repo_root, expected);
+                }
                 return ReindexResult {
                     incremental: true,
                     ..Default::default()
@@ -228,8 +234,10 @@ pub fn reindex_code(
             // Advance the baseline only if all changed files were
             // successfully read. On partial failure, preserve the
             // previous baseline so the next reindex retries them.
-            if baseline::should_update_baseline(result.had_failures()) {
-                baseline::update_baseline(storage, repo_root);
+            if baseline::should_update_baseline(result.had_failures())
+                && let Some(expected) = pass_start_head.as_deref()
+            {
+                baseline::advance_if_head_unchanged(storage, repo_root, expected);
             }
             result
         }
@@ -243,13 +251,17 @@ pub fn reindex_code(
                     &drifted,
                     config.index.max_file_bytes,
                 );
-                if baseline::should_update_baseline(result.had_failures()) {
-                    baseline::update_baseline(storage, repo_root);
+                if baseline::should_update_baseline(result.had_failures())
+                    && let Some(expected) = pass_start_head.as_deref()
+                {
+                    baseline::advance_if_head_unchanged(storage, repo_root, expected);
                 }
                 return result;
             }
-            // No changes — just update the baseline commit.
-            baseline::update_baseline(storage, repo_root);
+            // No changes — advance the baseline commit if HEAD held still.
+            if let Some(expected) = pass_start_head.as_deref() {
+                baseline::advance_if_head_unchanged(storage, repo_root, expected);
+            }
             ReindexResult {
                 incremental: true,
                 ..Default::default()

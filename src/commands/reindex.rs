@@ -120,6 +120,10 @@ pub fn run_index(repo: &Path, no_download: bool) -> anyhow::Result<()> {
     // --no-download must also cover the ORT binary fetch inside model
     // loading — not just the HuggingFace model downloads below.
     cogz::embed::set_ort_download_allowed(config.embedding.auto_download && !no_download);
+    // HEAD at pass start: the full index scans and parses a moving
+    // worktree but can only certify the HEAD that held still for the
+    // whole pass — see advance_if_head_unchanged.
+    let pass_start_head = cogz::index::detection::head_sha(repo);
     let cogz_dir = repo.join(".cogz");
     let storage = cogz::storage::Storage::open(&db_path, config.embedding.dimension)?;
     let rewritten = cogz::storage::search_terms::apply_split_identifiers(
@@ -229,8 +233,10 @@ pub fn run_index(repo: &Path, no_download: bool) -> anyhow::Result<()> {
     // write landed. On any failure, preserve the previous baseline
     // so the next reindex retries — advancing past a failure
     // permanently skips the files whose writes never landed.
-    if cogz::index::baseline::should_update_baseline(code_result.had_failures()) {
-        cogz::index::baseline::update_baseline(&storage, repo);
+    if cogz::index::baseline::should_update_baseline(code_result.had_failures())
+        && let Some(expected) = pass_start_head.as_deref()
+    {
+        cogz::index::baseline::advance_if_head_unchanged(&storage, repo, expected);
     }
 
     // A successful manual index is the breaker's reset path: the

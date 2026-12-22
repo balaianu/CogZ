@@ -40,3 +40,28 @@ pub fn update_baseline(storage: &Storage, repo_root: &Path) {
 pub fn should_update_baseline(had_failures: bool) -> bool {
     !had_failures
 }
+
+/// Advance the baseline only when HEAD is exactly what it was when the
+/// indexing pass started — and to that captured SHA, never a resampled
+/// one. A commit or pull landing mid-pass means the indexed worktree
+/// does not correspond to the new HEAD: advancing anyway would
+/// permanently skip whatever that commit changed (deletions included,
+/// which content drift cannot heal).
+pub fn advance_if_head_unchanged(storage: &Storage, repo_root: &Path, expected: &str) {
+    match detection::head_sha(repo_root) {
+        Some(current) if current == expected => {
+            let conn = storage.conn();
+            if let Err(e) = storage::set_meta(&conn, BASELINE_KEY, expected) {
+                tracing::warn!("failed to record {}: {}", BASELINE_KEY, e);
+            }
+        }
+        Some(current) => {
+            tracing::warn!(
+                "HEAD moved during indexing ({} → {}) — baseline preserved so the next pass covers the gap",
+                expected,
+                current
+            );
+        }
+        None => {}
+    }
+}
