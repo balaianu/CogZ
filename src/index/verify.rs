@@ -131,7 +131,18 @@ pub fn verify_entity(
     write_entity_file(&path, &entity_file).map_err(|_| DriftError::NoFile(file_path.clone()))?;
 
     let rel = path.strip_prefix(cogz_dir).unwrap_or(&path);
-    let _ = crate::files::sync_single_file(storage, cogz_dir, &rel.to_string_lossy());
+    let sync_result = crate::files::sync_single_file(storage, cogz_dir, &rel.to_string_lossy());
+    if let Some(err) = sync_result.errors.into_iter().next() {
+        // No drift clearing, no journal entry: the DB still holds the
+        // pre-verify state, so reporting success would write a false
+        // journal record and destroy the drift evidence that motivates
+        // the retry.
+        return Err(crate::storage::StorageError::FileSync {
+            path: path.clone(),
+            source: Box::new(err.error),
+        }
+        .into());
+    }
 
     let conn = storage.conn();
     let _ = conn.execute("DELETE FROM entity_drift WHERE entity_id = ?1", [entity_id]);

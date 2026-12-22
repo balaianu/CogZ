@@ -275,3 +275,66 @@ fn batch_unverified_selects_missing_baseline() {
     assert_eq!(rows[0].entity_id, K1);
     assert_eq!(rows[0].outcome.as_ref().unwrap().stamped, 1);
 }
+
+/// A failed sync must not journal success: verify writes the canonical
+/// file first, and if the DB sync then fails, drift evidence must
+/// survive and no verification event may be recorded. Injection: the
+/// DB row is forced into `rejected` while the file stays active, so
+/// sync hits the illegal rejected→active transition.
+#[test]
+fn failed_sync_is_not_journaled_as_success() {
+    let (_d, storage, cogz) = setup();
+    {
+        let conn = storage.conn();
+        insert_entity(&conn, &code_row(CODE_A, "fn f() {}")).unwrap();
+    }
+    entity(
+        &storage,
+        &cogz,
+        K1,
+        "content",
+        &[CODE_A],
+        FileEntityType::Knowledge,
+    );
+    {
+        let conn = storage.conn();
+        conn.execute(
+            "UPDATE entities SET status = 'rejected' WHERE id = ?1",
+            [K1],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO entity_drift (entity_id, code_id, verified_hash, current_hash, cause) \
+             VALUES (?1, ?2, 'old', 'new', 'changed')",
+            rusqlite::params![K1, CODE_A],
+        )
+        .unwrap();
+    }
+
+    let result = verify_entity(&storage, &cogz, K1, &VerifyOptions::default());
+    assert!(
+        result.is_err(),
+        "sync failure must surface, not journal success"
+    );
+
+    let conn = storage.conn();
+    let drift_rows: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM entity_drift WHERE entity_id = ?1",
+            [K1],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        drift_rows, 1,
+        "drift evidence must survive the failed verify"
+    );
+    let events: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM events WHERE event_type = 'knowledge_verified' AND entity_id = ?1",
+            [K1],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(events, 0, "no verification event may be journaled");
+}
