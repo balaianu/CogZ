@@ -183,7 +183,10 @@ pub fn assemble_context(
             if s.source != "rule" {
                 return true;
             }
-            let hits = crate::security::scan_rule_content(&s.content);
+            // Title is scanned with the body: it lands verbatim in
+            // agent-facing markdown headings, so a hostile title is
+            // exactly as injected as a hostile body.
+            let hits = crate::security::scan_rule_content(&format!("{}\n{}", s.title, s.content));
             if hits.is_empty() {
                 return true;
             }
