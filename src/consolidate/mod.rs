@@ -7,6 +7,7 @@
 
 pub mod contradict;
 pub mod dedup;
+mod dedup_title;
 pub mod merge;
 pub mod numgate;
 pub mod promote;

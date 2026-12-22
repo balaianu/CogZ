@@ -321,3 +321,55 @@ fn duplicate_detected_beyond_old_cap() {
         "duplicate of entity past the old 100-cap must be detected"
     );
 }
+
+#[test]
+fn exact_title_detected_beyond_candidate_cap() {
+    // The fuzzy/embedding scan is capped at 2000 candidates ordered by
+    // recency — without the uncapped exact pre-check, a verbatim
+    // duplicate of an older entity is silently missed. Insert the
+    // original first, then 2100 newer fillers to push it past the cap.
+    let conn = setup();
+    insert_entity(
+        &conn,
+        &Entity::new("old-dup", "observation", "cap probe title", "content"),
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE entities SET updated_at = '2020-01-01T00:00:00.000000Z' WHERE id = 'old-dup'",
+        [],
+    )
+    .unwrap();
+    for i in 0..2100 {
+        insert_entity(
+            &conn,
+            &Entity::new(
+                &format!("filler-{i}"),
+                "observation",
+                &format!("filler title {i}"),
+                "filler",
+            ),
+        )
+        .unwrap();
+    }
+    conn.execute(
+        "UPDATE entities SET updated_at = '2026-06-01T00:00:00.000000Z' WHERE id LIKE 'filler-%'",
+        [],
+    )
+    .unwrap();
+
+    let result = check_duplicate(
+        &conn,
+        "new-entity",
+        "cap probe title",
+        "observation",
+        None,
+        &config(),
+    );
+    assert!(
+        result.duplicate_warning.is_some(),
+        "exact duplicate beyond the candidate cap must still be detected"
+    );
+    let w = result.duplicate_warning.unwrap();
+    assert_eq!(w.existing_id, "old-dup");
+    assert_eq!(w.title_match, "exact");
+}

@@ -11,6 +11,12 @@
 //! Both checks degrade gracefully: without embeddings, only title
 //! match runs. Without any existing entities, no checks run.
 
+use super::dedup_title::{check_exact_title, check_title_match};
+
+// Facade for the test module, which imports normalize_title through
+// the dedup glob — the function itself lives in dedup_title.
+#[cfg(test)]
+pub(crate) use super::dedup_title::normalize_title;
 use rusqlite::Connection;
 
 use crate::config::ConsolidationConfig;
@@ -136,7 +142,21 @@ fn check_duplicate_active(
         );
     }
 
-    // 1. Title match check
+    // 1. Exact-title pre-check — uncapped, one targeted lookup. The
+    //    capped candidate scan below cannot see entities past the cap,
+    //    so without this path an exact duplicate of an old entity is
+    //    silently missed in large corpora. Exact equality is the
+    //    strongest duplicate signal and costs one indexed query.
+    if let Some(warning) = check_exact_title(conn, new_id, new_title, entity_type) {
+        return DedupResult {
+            dedup_flagged: false,
+            contradiction_flagged: false,
+            duplicate_warning: Some(warning),
+            rejected_match: None,
+        };
+    }
+
+    // 2. Title match check against the capped candidate scan
     if let Some(warning) =
         check_title_match(&existing, new_id, new_title, config.title_match_threshold)
     {
@@ -148,7 +168,7 @@ fn check_duplicate_active(
         };
     }
 
-    // 2. Embedding similarity check
+    // 3. Embedding similarity check
     if let Some(embedding) = new_embedding
         && let Some((dedup_flagged, warning)) =
             check_embedding_similarity(conn, embedding, &existing, new_id, config.dedup_threshold)
@@ -215,58 +235,6 @@ fn check_rejected_match(
 /// similarity >= threshold are returned. Exact match = 1.0, fuzzy
 /// (normalized) match = 0.95. With the default threshold of 0.85,
 /// both pass; raising to 0.99 suppresses fuzzy matches.
-fn check_title_match(
-    existing: &[Entity],
-    new_id: &str,
-    new_title: &str,
-    threshold: f64,
-) -> Option<DuplicateWarning> {
-    let new_lower = new_title.to_lowercase();
-    let new_normalized = normalize_title(new_title);
-
-    for entity in existing {
-        if entity.id == new_id {
-            continue;
-        }
-        let Some(ref title) = entity.title else {
-            continue;
-        };
-
-        // Exact match (case-insensitive)
-        if title.to_lowercase() == new_lower && 1.0 >= threshold {
-            return Some(DuplicateWarning {
-                existing_id: entity.id.clone(),
-                existing_title: title.clone(),
-                similarity: 1.0,
-                title_match: "exact".to_string(),
-                suggestion: format!(
-                    "This entry may duplicate existing entry {}. Use update_knowledge(id=\"{}\") to update the existing entry, or ignore if this is a distinct entry.",
-                    entity.id, entity.id
-                ),
-            });
-        }
-
-        // Fuzzy match (normalized comparison)
-        let existing_normalized = normalize_title(title);
-        if new_normalized == existing_normalized && !new_normalized.is_empty() && 0.95 >= threshold
-        {
-            return Some(DuplicateWarning {
-                existing_id: entity.id.clone(),
-                existing_title: title.clone(),
-                similarity: 0.95,
-                title_match: "fuzzy".to_string(),
-                suggestion: format!(
-                    "This entry may duplicate existing entry {}. If correcting it, create a contradicts edge instead. If distinct, ignore this warning.",
-                    entity.id
-                ),
-            });
-        }
-    }
-
-    None
-}
-
-/// Check embedding similarity via KNN search.
 ///
 /// KNN searches the knowledge embedding space, which contains
 /// observations, rules, AND knowledge entries. The `existing` list is
@@ -370,19 +338,6 @@ pub fn confirm_duplicate_nli(
     };
 
     max_entailment >= threshold as f32
-}
-
-/// Normalize a title for fuzzy comparison: lowercase, remove
-/// punctuation, collapse whitespace.
-fn normalize_title(title: &str) -> String {
-    title
-        .to_lowercase()
-        .chars()
-        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 #[cfg(test)]

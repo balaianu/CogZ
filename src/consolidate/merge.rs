@@ -173,6 +173,53 @@ fn resolve_root_survivor(
     )))
 }
 
+/// Verify a DB-resolved root survivor against canonical files. The DB
+/// chain is only a snapshot: a merge whose file write landed but whose
+/// sync failed leaves the DB row active while the canonical file says
+/// superseded — trusting the snapshot then chains the next merge to a
+/// non-survivor. Files are canonical, so each hop re-checks the file's
+/// own superseded_by frontmatter. Entities without readable files
+/// (defensive: merges operate on epistemic entities, which always have
+/// files) fall back to the DB answer rather than failing the merge.
+fn resolve_root_survivor_canonical(
+    conn: &rusqlite::Connection,
+    cogz_dir: &Path,
+    start_id: &str,
+) -> Result<String, StorageError> {
+    let mut current = resolve_root_survivor(conn, start_id)?;
+    for _ in 0..8 {
+        let file_path: Option<String> = conn
+            .query_row(
+                "SELECT file_path FROM entities WHERE id = ?1",
+                rusqlite::params![current],
+                |r| r.get(0),
+            )
+            .ok()
+            .flatten();
+        let Some(fp) = file_path else {
+            return Ok(current);
+        };
+        let path = resolve_file_path(&fp, cogz_dir);
+        let Ok(file) = read_entity_file(&path) else {
+            return Ok(current);
+        };
+        if file.status != "superseded" {
+            return Ok(current);
+        }
+        let next = file.frontmatter.get("superseded_by").and_then(|v| match v {
+            crate::files::FmValue::String(s) if !s.is_empty() && *s != current => Some(s.clone()),
+            _ => None,
+        });
+        match next {
+            Some(n) => current = n,
+            None => return Ok(current),
+        }
+    }
+    Err(StorageError::EntityNotFound(format!(
+        "canonical superseded_by cycle at {start_id}"
+    )))
+}
+
 /// Merge one pair: redirect edges, mark the superseded entity's file
 /// and DB row. File-first: the superseded entity's frontmatter is
 /// updated on disk before the DB.
@@ -186,16 +233,24 @@ fn merge_one(
     cogz_dir: &Path,
     pair: &MergeCandidate,
 ) -> Result<String, MergeError> {
+    // Hold the canonical-file write lock across the whole
+    // resolve-then-write sequence. Resolution before the lock leaves
+    // a window where a concurrent writer supersedes the survivor
+    // between chain resolution and the write — the lock must cover
+    // both, or the chain can still point at a non-survivor.
+    let _file_lock = storage.file_lock()?;
+
     // 1. Fetch the entity's file path from the DB. Status is NOT
     //    validated here — the snapshot can predate a concurrent write.
-    //    The survivor, however, is resolved through any supersession
-    //    chain right now: a prior merge in this batch may have already
-    //    superseded the designated survivor, and writing the stale link
-    //    would chain this entity to a non-survivor.
+    //    The survivor is resolved through the supersession chain with
+    //    canonical-file verification: a prior merge whose file write
+    //    landed but whose sync failed leaves the DB behind the files,
+    //    and the DB chain alone would link this entity to a
+    //    non-survivor.
     let (superseded_entity, root_survivor) = {
         let conn = storage.conn();
         let entity = crate::storage::crud::get_entity(&conn, &pair.superseded_id)?;
-        let root = resolve_root_survivor(&conn, &pair.survivor_id)?;
+        let root = resolve_root_survivor_canonical(&conn, cogz_dir, &pair.survivor_id)?;
         (entity, root)
     };
 
@@ -205,11 +260,6 @@ fn merge_one(
         .ok_or_else(|| StorageError::EntityNotFound(pair.superseded_id.clone()))?;
 
     let path = resolve_file_path(file_path, cogz_dir);
-
-    // Hold the canonical-file write lock across the read-modify-write
-    // sequence to prevent concurrent writers from clobbering the
-    // superseded entity's frontmatter.
-    let _file_lock = storage.file_lock()?;
 
     let mut entity_file = read_entity_file(&path)?;
 
