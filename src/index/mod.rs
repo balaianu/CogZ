@@ -137,6 +137,31 @@ pub fn reindex_code(
 
     match changed {
         Some(files) if !files.is_empty() => {
+            // Git reports every changed tracked file, but scan policy
+            // is the single source of truth for what may be indexed:
+            // a `[index].deny` addition, a gitignore rule matching a
+            // tracked file, or a hidden-path rename must not re-enter
+            // the index through the incremental path. Deleted files are
+            // exempt — they are only stale-marked, never read.
+            let files: Vec<_> = files
+                .into_iter()
+                .filter(|f| {
+                    f.change == detection::ChangeType::Deleted
+                        || crate::index::gitignore::is_indexable(
+                            repo_root,
+                            &f.path,
+                            &config.index.allow,
+                            &config.index.deny,
+                        )
+                })
+                .collect();
+            if files.is_empty() {
+                baseline::update_baseline(storage, repo_root);
+                return ReindexResult {
+                    incremental: true,
+                    ..Default::default()
+                };
+            }
             let result =
                 reindex::reindex_files(storage, repo_root, &files, config.index.max_file_bytes);
             // Advance the baseline only if all changed files were
@@ -193,25 +218,26 @@ pub fn reindex_single_file(
     storage: &storage::Storage,
     repo_root: &Path,
     file_path: &str,
-    max_file_bytes: u64,
+    index_config: &crate::config::IndexConfig,
 ) -> ReindexResult {
     let path = std::path::PathBuf::from(file_path);
     // Hooks report absolute paths; entities must key on repo-relative
     // paths or every save mints a duplicate entity set under different
-    // UUIDv5s. Components-normalize the relative branch too — a
-    // `./src/foo.py` input must land on `src/foo.py`'s UUID.
+    // UUIDv5s.
+    //
+    // Both branches are containment boundaries, and both must fail
+    // closed: this function is reachable from the exposed `capture_event`
+    // MCP tool, so a `../` or `/repo/../../etc` input is not a clerical
+    // error but the expected shape of an indexing-escape attempt.
+    // Canonicalization happens before any prefix comparison — lexical
+    // stripping alone cannot see `..` components that climb above the
+    // root.
     let rel = if path.is_absolute() {
         let root_abs = std::fs::canonicalize(repo_root).unwrap_or_else(|_| repo_root.to_path_buf());
-        let stripped = path
-            .strip_prefix(&root_abs)
-            .map(PathBuf::from)
+        let resolved = std::fs::canonicalize(&path)
             .ok()
-            .or_else(|| {
-                std::fs::canonicalize(&path)
-                    .ok()
-                    .and_then(|abs| abs.strip_prefix(&root_abs).ok().map(PathBuf::from))
-            });
-        match stripped {
+            .and_then(|abs| abs.strip_prefix(&root_abs).ok().map(PathBuf::from));
+        match resolved {
             Some(r) => r,
             None => {
                 tracing::warn!("file_save reindex: {} outside repo root", file_path);
@@ -219,15 +245,57 @@ pub fn reindex_single_file(
             }
         }
     } else {
-        path.components()
-            .filter(|c| !matches!(c, std::path::Component::CurDir))
-            .collect()
+        // Normalize lexically: drop `.`, fold `a/../` pairs, and refuse
+        // the moment a `..` would climb above the root.
+        let mut segments: Vec<std::ffi::OsString> = Vec::new();
+        let mut escaped = false;
+        for component in path.components() {
+            match component {
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    if segments.pop().is_none() {
+                        escaped = true;
+                        break;
+                    }
+                }
+                std::path::Component::Normal(seg) => segments.push(seg.to_os_string()),
+                std::path::Component::RootDir | std::path::Component::Prefix(_) => {
+                    escaped = true;
+                    break;
+                }
+            }
+        }
+        if escaped || segments.is_empty() {
+            tracing::warn!("file_save reindex: {} escapes repo root", file_path);
+            return ReindexResult::default();
+        }
+        segments.iter().collect()
     };
+
+    // `.cogz/` files are memory, not source — the file sync layer owns
+    // them, and the scan excludes them for the same reason.
+    if rel.starts_with(".cogz") {
+        return ReindexResult::default();
+    }
+
+    // The exact-file path bypasses the scan walker, so scan policy —
+    // gitignore, hidden, `[index].deny` — must be re-applied here or a
+    // save hook on a gitignored secrets file indexes it in full.
+    if !crate::index::gitignore::is_indexable(
+        repo_root,
+        &rel,
+        &index_config.allow,
+        &index_config.deny,
+    ) {
+        tracing::debug!("file_save reindex: {} excluded by index policy", file_path);
+        return ReindexResult::default();
+    }
+
     let changed = vec![detection::ChangedFile {
         path: rel,
         change: detection::ChangeType::Modified,
     }];
-    reindex::reindex_files(storage, repo_root, &changed, max_file_bytes)
+    reindex::reindex_files(storage, repo_root, &changed, index_config.max_file_bytes)
 }
 
 /// Query all stale code entity IDs (function, class, file, module).

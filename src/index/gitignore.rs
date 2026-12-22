@@ -134,6 +134,85 @@ pub struct ScanConfig<'a> {
     pub deny: &'a [String],
 }
 
+/// Build glob matchers for a pattern list, warning on invalid patterns.
+fn build_glob_matchers(patterns: &[String], label: &str) -> Vec<globset::GlobMatcher> {
+    patterns
+        .iter()
+        .filter_map(|pattern| {
+            GlobBuilder::new(pattern)
+                .literal_separator(true)
+                .build()
+                .map(|g| g.compile_matcher())
+                .map_err(|e| {
+                    tracing::warn!("invalid {label} pattern '{}': {}", pattern, e);
+                })
+                .ok()
+        })
+        .collect()
+}
+
+/// True when any component of a relative path is hidden (dot-prefixed).
+/// Hidden files are never indexed — the scan sets `hidden(true)` in
+/// both passes, so even an allow pattern cannot reach them.
+fn has_hidden_component(rel: &Path) -> bool {
+    rel.components().any(|c| {
+        matches!(c, std::path::Component::Normal(seg) if seg.to_string_lossy().starts_with('.'))
+    })
+}
+
+/// Decide whether a single repo-relative source path is indexable under
+/// the same policy as the scan: hidden components are always excluded,
+/// then gitignore chain, then deny, with allow overriding both.
+///
+/// Exact-file reindex requests (file-save hooks, `capture_event`) never
+/// pass through the scan walker, so without this check a gitignored or
+/// deny-listed file — precisely where secrets are expected to live —
+/// would be indexed into searchable content on every save.
+pub fn is_indexable(root: &Path, rel: &Path, allow: &[String], deny: &[String]) -> bool {
+    if !is_source_file(rel) || has_hidden_component(rel) {
+        return false;
+    }
+    let allow_globs = build_glob_matchers(allow, "allow");
+    let deny_globs = build_glob_matchers(deny, "deny");
+    if allow_globs.iter().any(|g| g.is_match(rel)) {
+        return true;
+    }
+    if deny_globs.iter().any(|g| g.is_match(rel)) {
+        return false;
+    }
+    passes_ignore_rules(root, rel)
+}
+
+/// Walk the root pruned to the target's path spine and report whether
+/// the walk yields the target. The walker applies the full ignore
+/// chain — nested `.gitignore` files, `.git/info/exclude`, global and
+/// parent ignores — exactly as the scan does, including the case where
+/// an ignored parent directory means the file is never reached at all.
+fn passes_ignore_rules(root: &Path, rel: &Path) -> bool {
+    let target = root.join(rel);
+    let mut builder = WalkBuilder::new(root);
+    builder
+        .hidden(true)
+        .ignore(true)
+        .git_ignore(true)
+        .git_global(true)
+        .git_exclude(true)
+        .parents(true);
+    let spine = target.clone();
+    builder.filter_entry(move |entry| {
+        let p = entry.path();
+        p == spine || spine.starts_with(p)
+    });
+    for entry in builder.build() {
+        match entry {
+            Ok(e) if e.path() == target => return true,
+            Ok(_) => {}
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
 /// Scan the repo for source files, respecting `.gitignore`.
 ///
 /// Returns paths relative to `root`. Files in `.cogz/` and hidden
@@ -153,24 +232,8 @@ pub fn scan_source_files(config: &ScanConfig<'_>) -> Vec<PathBuf> {
         .git_exclude(true)
         .parents(true);
 
-    // Build glob matchers for allow and deny lists.
-    let build_matchers = |patterns: &[String], label: &str| {
-        patterns
-            .iter()
-            .filter_map(|pattern| {
-                GlobBuilder::new(pattern)
-                    .literal_separator(true)
-                    .build()
-                    .map(|g| g.compile_matcher())
-                    .map_err(|e| {
-                        tracing::warn!("invalid {label} pattern '{}': {}", pattern, e);
-                    })
-                    .ok()
-            })
-            .collect::<Vec<_>>()
-    };
-    let allow_globs = build_matchers(config.allow, "allow");
-    let deny_globs = build_matchers(config.deny, "deny");
+    let allow_globs = build_glob_matchers(config.allow, "allow");
+    let deny_globs = build_glob_matchers(config.deny, "deny");
 
     let is_denied = |rel: &Path| deny_globs.iter().any(|g| g.is_match(rel));
     let is_allowed = |rel: &Path| allow_globs.iter().any(|g| g.is_match(rel));
