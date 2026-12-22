@@ -224,7 +224,7 @@ Config is validated at startup. The following are checked:
 - `retention.observation_prune_after_days` is > 0
 - All token budgets are > 0
 
-Token counts use the chars/4 heuristic, which underestimates for dense code and CJK text (up to ~2.6x in real tokens). Treat budgets as approximate ceilings and leave headroom rather than sizing to the exact context window.
+Token counts use the chars/4 heuristic, which underestimates for dense code and CJK text — measured against a modern LLM tokenizer, Japanese/Chinese text runs ~2.8x real tokens and Korean ~3.3x, and against the project's own embedding tokenizer CJK runs 4x to over 6x. Strings shorter than four chars also cost zero under the floored division, so many tiny sections go unaccounted. Treat budgets as rough approximations and leave generous headroom rather than sizing to the exact context window — particularly for multilingual corpora.
 
 Invalid config exits with an error message before any DB or file operations occur.
 
