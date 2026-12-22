@@ -112,6 +112,13 @@ fn find_promotion_candidates(
         ));
     }
 
+    // Promotion evidence must come from active observations — edges
+    // survive rejection and supersession, so dead supporters would
+    // otherwise still count toward the threshold. `live` here means
+    // the supporter is itself in the active-observation set.
+    let live_observations: std::collections::HashSet<String> =
+        observations.iter().map(|o| o.id.clone()).collect();
+
     let mut candidates = Vec::new();
     for obs in &observations {
         let edges = edges_by_target
@@ -132,6 +139,7 @@ fn find_promotion_candidates(
             .iter()
             .filter(|(_, _, edge_type)| edge_type == "supports")
             .map(|(source_id, _, _)| source_id.clone())
+            .filter(|id| live_observations.contains(id))
             .collect();
         if supporting_ids.len() >= config.promotion_threshold as usize {
             candidates.push(PromotionCandidate {

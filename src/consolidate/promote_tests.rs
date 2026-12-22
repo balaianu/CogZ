@@ -284,3 +284,41 @@ fn promotion_supersedes_source_observation() {
         Some(&FmValue::String(rule_id))
     );
 }
+
+#[test]
+fn dead_supporters_do_not_count_toward_promotion() {
+    let storage = setup();
+    let dir = tempfile::tempdir().unwrap();
+    let cogz_dir = dir.path().join(".cogz");
+    std::fs::create_dir_all(cogz_dir.join("rules")).unwrap();
+
+    {
+        let conn = storage.conn();
+        insert_entity(
+            &conn,
+            &Entity::new("obs-1", "observation", "Obs 1", "content"),
+        )
+        .unwrap();
+        // Three supporters — but all dead: rejected or superseded.
+        // Their edges survive in the graph; the evidence does not.
+        for (i, status) in [(2, "rejected"), (3, "superseded"), (4, "stale")] {
+            insert_entity(
+                &conn,
+                &Entity::new(&format!("sup-{i}"), "observation", &format!("Sup {i}"), "c"),
+            )
+            .unwrap();
+            conn.execute(
+                "UPDATE entities SET status = ?1 WHERE id = ?2",
+                rusqlite::params![status, format!("sup-{i}")],
+            )
+            .unwrap();
+            add_supports_edge(&conn, &format!("sup-{i}"), "obs-1");
+        }
+    }
+
+    let results = run_promotion(&storage, &cogz_dir, &config(3), true).unwrap();
+    assert!(
+        results.is_empty(),
+        "dead evidence must not promote: {results:?}"
+    );
+}
