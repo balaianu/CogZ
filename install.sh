@@ -133,6 +133,66 @@ if [ "${EXPECTED_HASH}" != "${ACTUAL_HASH}" ]; then
 fi
 echo "Checksum verified."
 
+# Build-provenance attestation — the independent trust root. The
+# checksum alone is circular: the binary and SHA256SUMS both come from
+# the same release, so an attacker with release-asset write access
+# replaces both. The attestation binds the binary's digest to the
+# release workflow identity through sigstore — GitHub validates the
+# bundle server-side at upload, and the Fulcio certificate's SAN URI
+# (…/release.yml@refs/tags/<tag>) cannot be minted without running CI
+# in this repository. Same verification self-update performs; mirror
+# of src/update/attestation.rs in shell.
+if [ "${COGZ_UPDATE_SKIP_ATTESTATION:-}" = "1" ]; then
+    echo "WARNING: COGZ_UPDATE_SKIP_ATTESTATION=1 — installing WITHOUT provenance verification"
+else
+    echo "Verifying build attestation..."
+    TAG_NAME=$(printf '%s' "${RELEASE_JSON}" | grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed -E 's/^"tag_name"[[:space:]]*:[[:space:]]*"//;s/"$//')
+    if [ -z "${TAG_NAME}" ]; then
+        echo "Error: could not determine release tag — refusing to install unverified binary."
+        exit 1
+    fi
+    TMP_ATTEST=$(mktemp /tmp/cogz-attest-XXXXXX)
+    trap 'rm -f "${TMP_FILE}" ${TMP_SUMS:+"${TMP_SUMS}"} "${TMP_ATTEST}"' EXIT
+    if ! curl -fsSL -o "${TMP_ATTEST}" -H "Accept: application/vnd.github+json" \
+        "https://api.github.com/repos/${REPO}/attestations/sha256:${ACTUAL_HASH}"; then
+        echo "Error: attestation lookup failed — refusing to install unverified binary."
+        echo "(Transient API failures cost a retry, not a bypass.)"
+        exit 1
+    fi
+
+    EXPECTED_SAN="https://github.com/${REPO}/.github/workflows/release.yml@refs/tags/${TAG_NAME}"
+    SAN_OK=false
+    # Every certificate in the response gets checked — one match is
+    # enough, and no attacker-controlled entry can produce it.
+    for CERT_B64 in $(grep -oE '"rawBytes"[[:space:]]*:[[:space:]]*"[A-Za-z0-9+/=]+"' "${TMP_ATTEST}" | sed -E 's/^"rawBytes"[[:space:]]*:[[:space:]]*"//;s/"$//'); do
+        if printf '%s' "${CERT_B64}" | base64 -d 2>/dev/null | grep -aqF "${EXPECTED_SAN}"; then
+            SAN_OK=true
+            break
+        fi
+    done
+    if [ "${SAN_OK}" != "true" ]; then
+        echo "Error: no attestation binds this binary to the release workflow at ${TAG_NAME}."
+        echo "Refusing to install: this is the post-publish tampering posture."
+        exit 1
+    fi
+
+    # The statement must be about THIS binary — the digest appears as
+    # contiguous hex in the in-toto subject of the decoded payload.
+    DIGEST_OK=false
+    for PAYLOAD_B64 in $(grep -oE '"payload"[[:space:]]*:[[:space:]]*"[A-Za-z0-9+/=]+"' "${TMP_ATTEST}" | sed -E 's/^"payload"[[:space:]]*:[[:space:]]*"//;s/"$//'); do
+        if printf '%s' "${PAYLOAD_B64}" | base64 -d 2>/dev/null | grep -qF "${ACTUAL_HASH}"; then
+            DIGEST_OK=true
+            break
+        fi
+    done
+    if [ "${DIGEST_OK}" != "true" ]; then
+        echo "Error: attestation subject does not match the downloaded binary's digest."
+        echo "Refusing to install unverified binary."
+        exit 1
+    fi
+    echo "Attestation verified: ${EXPECTED_SAN}"
+fi
+
 # Make executable (no-op on Windows, harmless under Git Bash).
 chmod +x "${TMP_FILE}" 2>/dev/null || true
 
