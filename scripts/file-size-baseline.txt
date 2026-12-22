@@ -4,7 +4,7 @@
 612 src/doctor/checks.rs
 402 src/embed/onnx.rs
 426 src/files/sync.rs
-949 src/hooks/lifecycle.rs
+575 src/hooks/lifecycle.rs
 411 src/index/reanchor.rs
 525 src/index/sync/tests.rs
 409 src/search/hybrid_helpers.rs

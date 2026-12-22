@@ -13,6 +13,7 @@ mod capture_models;
 pub mod format;
 pub mod handlers;
 pub mod lifecycle;
+mod lifecycle_helpers;
 pub mod nudge;
 mod pack_record;
 mod payload;
