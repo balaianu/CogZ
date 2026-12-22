@@ -270,6 +270,18 @@ fn promote_one(
         .to_string();
     let sync_result = crate::files::sync_single_file(storage, cogz_dir, &relative_path);
     if let Some(err) = sync_result.errors.into_iter().next() {
+        // Roll the file back: leaving it stranded means a later
+        // ordinary file sync picks it up and creates the rule anyway,
+        // while a consolidation retry still sees the observation as
+        // unpromoted (no derived_from edge landed) and mints a second
+        // rule with another UUID. Same rollback shape as create-entity.
+        if let Err(rm) = std::fs::remove_file(&file_path) {
+            tracing::warn!(
+                "promotion rollback failed to remove {}: {} — manual cleanup required",
+                file_path.display(),
+                rm
+            );
+        }
         return Err(StorageError::FileSync {
             path: file_path.clone(),
             source: Box::new(err.error),
