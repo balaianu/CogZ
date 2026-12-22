@@ -34,10 +34,28 @@ fn make_observation(title: &str, content: &str) -> EntityFile {
     entity
 }
 
-fn make_old_and_rejected(storage: &Storage, id: &str, days: i64) {
+fn make_old_and_rejected(storage: &Storage, cogz_dir: &std::path::Path, id: &str, days: i64) {
+    // Mirror the production reject outcome: canonical file first, then
+    // the DB row. Bare update_status leaves the file saying active —
+    // exactly the incoherence prune must refuse to act on.
+    let rel: String = {
+        let conn = storage.conn();
+        conn.query_row("SELECT file_path FROM entities WHERE id = ?1", [id], |r| r.get(0))
+            .unwrap()
+    };
+    let path = if rel.starts_with(".cogz") {
+        cogz_dir.parent().unwrap_or(cogz_dir).join(&rel)
+    } else {
+        cogz_dir.join(&rel)
+    };
+    let old_date = (Utc::now() - Duration::days(days)).to_rfc3339();
+    let mut ef = cogz::files::read_entity_file(&path).unwrap();
+    ef.status = "rejected".to_string();
+    ef.updated_at = old_date.clone();
+    write_entity_file(&path, &ef).unwrap();
+
     let conn = storage.conn();
     update_status(&conn, id, "rejected").unwrap();
-    let old_date = (Utc::now() - Duration::days(days)).to_rfc3339();
     conn.execute(
         "UPDATE entities SET updated_at = ?1 WHERE id = ?2",
         [old_date, id.to_string()],
@@ -64,7 +82,7 @@ fn tombstone_rows_survive_when_file_deletion_fails() {
     }
     let _ = sync_all(&storage, &cogz_dir);
     for (i, id) in ids.iter().enumerate() {
-        make_old_and_rejected(&storage, id, 100 + i as i64);
+        make_old_and_rejected(&storage, &cogz_dir, id, 100 + i as i64);
     }
 
     config.retention.tombstone_max_count = 0;
@@ -86,7 +104,7 @@ fn tombstone_rows_survive_when_file_deletion_fails() {
     }
     let _ = sync_all(&storage, &cogz_dir);
     for (i, id) in ids.iter().enumerate() {
-        make_old_and_rejected(&storage, id, 100 + i as i64);
+        make_old_and_rejected(&storage, &cogz_dir, id, 100 + i as i64);
     }
     // Prune once with a high cap — observations become tombstones,
     // enforcement removes nothing.
