@@ -2,7 +2,7 @@
 
 CogZ uses SQLite with WAL mode. The schema is versioned via `PRAGMA user_version`. Migrations are forward-only and idempotent.
 
-**Current schema version:** 13
+**Current schema version:** 14
 
 ## Tables
 
@@ -245,6 +245,15 @@ Rewrites `entities.created_at`/`updated_at` to fixed-width UTC form (`YYYY-MM-DD
 ### v12 — Indexed-content state per file
 
 Adds `file_index_state (path PRIMARY KEY, sha256, size, mtime_nanos)` — a record of what content was actually indexed for each source file. Git diff compares the working tree against the baseline commit, but the baseline says what was committed, not what was indexed: a file edited, hook-reindexed, then reverted to baseline content produces an empty diff while the index still carries the intermediate content. Incremental reindex compares disk content against this table (stat fast path, hash on stat mismatch) and reindexes drifted files. Files without a row are treated as drifted, so the first reindex after this migration re-parses everything once — which also heals any drift accumulated before tracking existed.
+
+### v14 — Embedding provenance hardening and vector freshness
+
+Wipes vectors in any space lacking a provenance row — v13 stamped the
+current model at first store, falsely blessing legacy vectors of
+unknown origin — and adds `embedding_content_hash`, recording which
+content bytes each vector was computed from. The heal set now covers
+vectors whose hash is missing or mismatched, so a failed re-embed can
+no longer leave a stale vector permanently authoritative.
 
 ### v13 — Embedding-model provenance per vector space
 

@@ -223,7 +223,7 @@ fn v11_migration_normalizes_existing_rows() {
         [],
     )
     .unwrap();
-    crate::storage::migrations::migrate_v11(&conn).unwrap();
+    crate::storage::migrations_vec::migrate_v11(&conn).unwrap();
 
     let (created, updated): (String, String) = conn
         .query_row(

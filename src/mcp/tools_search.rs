@@ -32,12 +32,34 @@ pub async fn search(
     let limit = validate_query_limit(params.limit.unwrap_or(default_limit).into())? as u32;
 
     let results = tokio::task::spawn_blocking(move || {
-        let knowledge_emb = if use_code {
+        // Foreign-vector guard: after a model switch the tables hold
+        // another model's vectors until the next store wipes them —
+        // degrade to FTS exactly like model absence.
+        let (knowledge_ok, code_ok) = {
+            let conn = storage.conn();
+            (
+                crate::storage::embeddings::space_provenance_matches(
+                    &conn,
+                    crate::storage::embeddings::EmbeddingSpace::Knowledge,
+                    query_model.model_id(),
+                ),
+                crate::storage::embeddings::space_provenance_matches(
+                    &conn,
+                    crate::storage::embeddings::EmbeddingSpace::Code,
+                    code_model.model_id(),
+                ),
+            )
+        };
+        let knowledge_emb = if use_code || !knowledge_ok {
             None
         } else {
             embed_query_for_search(&query_model, &params.query)
         };
-        let code_emb = embed_query_for_search(&code_model, &params.query);
+        let code_emb = if code_ok {
+            embed_query_for_search(&code_model, &params.query)
+        } else {
+            None
+        };
         let embeddings = QueryEmbeddings {
             knowledge: knowledge_emb.as_deref(),
             code: code_emb.as_deref(),
@@ -151,15 +173,31 @@ pub async fn get_context(
     let record = params.record.unwrap_or(true);
 
     let pack = tokio::task::spawn_blocking(move || {
-        let knowledge_embedding = params
-            .query
-            .as_deref()
-            .and_then(|q| embed_query_for_search(&query_model, q));
-        let code_embedding = params
-            .query
-            .as_deref()
-            .and_then(|q| embed_query_for_search(&code_model, q));
         let conn = storage.conn();
+        let knowledge_ok = crate::storage::embeddings::space_provenance_matches(
+            &conn,
+            crate::storage::embeddings::EmbeddingSpace::Knowledge,
+            query_model.model_id(),
+        );
+        let code_ok = crate::storage::embeddings::space_provenance_matches(
+            &conn,
+            crate::storage::embeddings::EmbeddingSpace::Code,
+            code_model.model_id(),
+        );
+        let knowledge_embedding = params.query.as_deref().and_then(|q| {
+            if knowledge_ok {
+                embed_query_for_search(&query_model, q)
+            } else {
+                None
+            }
+        });
+        let code_embedding = params.query.as_deref().and_then(|q| {
+            if code_ok {
+                embed_query_for_search(&code_model, q)
+            } else {
+                None
+            }
+        });
         // An agent-pulled pack is the same delivery boundary as a
         // pushed one: prior pending entities become misses, and this
         // pack's sections are tracked for hits. Inspection calls

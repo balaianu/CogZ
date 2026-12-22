@@ -132,6 +132,25 @@ pub fn store_embeddings(
         {
             tracing::warn!("failed to store embedding for {}: {}", entity_id, e);
         } else {
+            // Record which bytes the vector was computed from — without
+            // it a failed re-embed leaves the old vector permanently
+            // authoritative for changed content, because the heal set
+            // only sees entities with no vector at all.
+            if !expected_hash.is_empty()
+                && let Some(space) =
+                    storage::embeddings::EmbeddingSpace::from_entity_type(entity_type)
+            {
+                let space_name = match space {
+                    storage::embeddings::EmbeddingSpace::Code => "code",
+                    storage::embeddings::EmbeddingSpace::Knowledge => "knowledge",
+                };
+                if let Err(e) = tx.execute(
+                    "INSERT OR REPLACE INTO embedding_content_hash (space, entity_id, content_hash) VALUES (?1, ?2, ?3)",
+                    params![space_name, entity_id, expected_hash],
+                ) {
+                    tracing::warn!("failed to record embedding content hash for {}: {}", entity_id, e);
+                }
+            }
             stored += 1;
         }
     }
@@ -177,18 +196,29 @@ fn ensure_space_provenance(
             tracing::warn!(
                 "embedding model for {space_name} changed ({existing} -> {model_id});                  wiping foreign vectors — affected entities will re-embed"
             );
-            if let Err(e) = tx.execute_batch(&format!(
-                "DELETE FROM {}; DELETE FROM vec_rowid WHERE space = '{}';",
+            // The provenance stamp moves only after a successful wipe:
+            // stamping over a failed wipe would reclassify the foreign
+            // vectors as current-model, masking them permanently.
+            match tx.execute_batch(&format!(
+                "DELETE FROM {}; DELETE FROM vec_rowid WHERE space = '{}'; DELETE FROM embedding_content_hash WHERE space = '{}';",
                 space.table(),
+                space_name,
                 space_name
             )) {
-                tracing::warn!("failed to wipe foreign vectors: {}", e);
-            }
-            if let Err(e) = tx.execute(
-                "UPDATE embedding_provenance SET model_id = ?2 WHERE space = ?1",
-                params![space_name, model_id],
-            ) {
-                tracing::warn!("failed to update embedding provenance: {}", e);
+                Err(e) => {
+                    tracing::warn!(
+                        "failed to wipe foreign vectors: {} — provenance unchanged, retry on next store",
+                        e
+                    );
+                }
+                Ok(_) => {
+                    if let Err(e) = tx.execute(
+                        "UPDATE embedding_provenance SET model_id = ?2 WHERE space = ?1",
+                        params![space_name, model_id],
+                    ) {
+                        tracing::warn!("failed to update embedding provenance: {}", e);
+                    }
+                }
             }
         }
     }

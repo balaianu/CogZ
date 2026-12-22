@@ -22,7 +22,25 @@ pub(crate) fn assemble_pack(
     mode: ContextMode,
     query: Option<&str>,
 ) -> Result<ContextPack, LifecycleError> {
+    // Foreign-vector guard: after a model switch the tables hold
+    // another model's vectors until the next store wipes them.
+    // Comparing this model's query embedding against them computes
+    // nonsense similarity — degrade to FTS exactly like model absence.
+    let provenance_ok = |space| {
+        let model_id = match space {
+            crate::storage::embeddings::EmbeddingSpace::Knowledge => query_model.model_id(),
+            crate::storage::embeddings::EmbeddingSpace::Code => code_model.model_id(),
+        };
+        let conn = storage.conn();
+        crate::storage::embeddings::space_provenance_matches(&conn, space, model_id)
+    };
+    let knowledge_ok = provenance_ok(crate::storage::embeddings::EmbeddingSpace::Knowledge);
+    let code_ok = provenance_ok(crate::storage::embeddings::EmbeddingSpace::Code);
+
     let knowledge_embedding = query.and_then(|q| {
+        if !knowledge_ok {
+            return None;
+        }
         use crate::embed::EmbeddingModel;
         query_model
             .embed_query(&[q])
@@ -31,6 +49,9 @@ pub(crate) fn assemble_pack(
     });
 
     let code_embedding = query.and_then(|q| {
+        if !code_ok {
+            return None;
+        }
         use crate::embed::EmbeddingModel;
         code_model
             .embed_query(&[q])

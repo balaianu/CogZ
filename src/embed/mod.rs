@@ -45,3 +45,16 @@ pub fn models_dir() -> std::path::PathBuf {
         .unwrap_or_else(|| std::env::temp_dir().join("cogz"))
         .join("models")
 }
+
+/// Resolve the model id the same way model construction does: an
+/// empty config value means the type's default. Provenance checks
+/// must use the resolved id because that is what the write path
+/// stamps — comparing against the raw config string would treat the
+/// default model as a foreign model whenever config leaves it blank.
+pub fn resolve_model_id(model_type: ModelType, config_id: &str) -> String {
+    if config_id.is_empty() {
+        model_type.default_model_id().to_string()
+    } else {
+        config_id.to_string()
+    }
+}

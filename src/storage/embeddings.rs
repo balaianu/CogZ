@@ -8,7 +8,9 @@ use rusqlite::{Connection, params};
 use zerocopy::IntoBytes;
 
 use super::StorageError;
+
 use super::crud::EntityType;
+pub use super::embeddings_knn::{knn_search, knn_search_with_filters, knn_search_with_type_filter};
 
 /// Which embedding table to operate on — determined by entity type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -86,7 +88,27 @@ pub fn delete_embedding(conn: &Connection, entity_id: &str) -> Result<(), Storag
         "DELETE FROM vec_rowid WHERE entity_id = ?1",
         params![entity_id],
     )?;
+    conn.execute(
+        "DELETE FROM embedding_content_hash WHERE entity_id = ?1",
+        params![entity_id],
+    )?;
     Ok(())
+}
+
+/// True when the provenance row for a space matches the querying
+/// model — or when nothing is stored at all. A mismatch means the
+/// tables hold foreign vectors: comparing them against this model's
+/// query embedding computes nonsense similarity, so vector search
+/// must degrade to FTS until the next store wipes and re-embeds.
+pub fn space_provenance_matches(conn: &Connection, space: EmbeddingSpace, model_id: &str) -> bool {
+    let recorded: Option<String> = conn
+        .query_row(
+            "SELECT model_id FROM embedding_provenance WHERE space = ?1",
+            params![space.name()],
+            |r| r.get(0),
+        )
+        .ok();
+    recorded.is_none_or(|existing| existing == model_id)
 }
 
 /// Get the embedding for a single entity. Checks both tables via
@@ -173,10 +195,25 @@ pub fn ids_missing_embeddings(
         EmbeddingSpace::Code => "'function','class','file','module'",
         EmbeddingSpace::Knowledge => "'observation','rule','knowledge'",
     };
+    // Three reasons an active entity belongs in the heal set:
+    // no vector row at all; a vector whose content hash is missing
+    // (pre-v14 rows carry no freshness evidence); or a hash that no
+    // longer matches the entity's current content — the re-embed after
+    // the edit failed or never ran, and the stale vector would stay
+    // authoritative forever otherwise.
     let sql = format!(
         "SELECT id FROM entities \
          WHERE type IN ({types}) AND status = 'active' \
-         AND id NOT IN (SELECT entity_id FROM vec_rowid WHERE space = '{}') \
+         AND ( \
+           id NOT IN (SELECT entity_id FROM vec_rowid WHERE space = '{0}') \
+           OR id IN (SELECT entity_id FROM vec_rowid WHERE space = '{0}' \
+                     AND entity_id NOT IN (SELECT entity_id FROM embedding_content_hash WHERE space = '{0}')) \
+           OR EXISTS ( \
+             SELECT 1 FROM embedding_content_hash h \
+             WHERE h.space = '{0}' AND h.entity_id = entities.id \
+               AND h.content_hash IS NOT entities.content_hash \
+           ) \
+         ) \
          ORDER BY id",
         space.name()
     );
@@ -268,124 +305,10 @@ pub fn count_embeddings(conn: &Connection) -> Result<i64, StorageError> {
     Ok(code + knowledge)
 }
 
-/// K-nearest-neighbor search within a specific embedding space.
-/// Returns (entity_id, distance) pairs sorted by ascending distance.
-pub fn knn_search(
-    conn: &Connection,
-    space: EmbeddingSpace,
-    query: &[f32],
-    k: i64,
-) -> Result<Vec<(String, f32)>, StorageError> {
-    let sql = format!(
-        "SELECT entity_id, distance
-         FROM {}
-         WHERE embedding MATCH ?1 AND k = ?2
-         ORDER BY distance",
-        space.table()
-    );
-    let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(params![query.as_bytes(), k], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, f32>(1)?))
-    })?;
-    let mut results = Vec::new();
-    for row in rows {
-        results.push(row?);
-    }
-    Ok(results)
-}
-
-/// KNN search filtered by entity type. Uses a subquery to restrict
-/// results to entities of the specified type, preventing unrelated
-/// entity types from consuming KNN slots. For example, when searching
-/// for merge candidates among observations, this prevents knowledge
-/// entries from crowding out observation neighbors.
-pub fn knn_search_with_type_filter(
-    conn: &Connection,
-    space: EmbeddingSpace,
-    query: &[f32],
-    k: i64,
-    entity_type: &str,
-) -> Result<Vec<(String, f32)>, StorageError> {
-    let sql = format!(
-        "SELECT entity_id, distance
-         FROM {}
-         WHERE embedding MATCH ?1 AND k = ?2
-           AND entity_id IN (SELECT id FROM entities WHERE type = ?3)
-         ORDER BY distance",
-        space.table()
-    );
-    let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(params![query.as_bytes(), k, entity_type], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, f32>(1)?))
-    })?;
-    let mut results = Vec::new();
-    for row in rows {
-        results.push(row?);
-    }
-    Ok(results)
-}
-
-/// KNN search filtered by entity type, status, and test-path exclusion.
-/// Pushes all filters into the KNN subquery so non-matching entities
-/// don't consume KNN slots. This prevents stale/rejected/superseded
-/// embeddings and test entities from starving out active production
-/// results in a bounded KNN window.
-pub fn knn_search_with_filters(
-    conn: &Connection,
-    space: EmbeddingSpace,
-    query: &[f32],
-    k: i64,
-    entity_type: Option<&str>,
-    status: Option<&str>,
-    exclude_tests: bool,
-) -> Result<Vec<(String, f32)>, StorageError> {
-    let mut where_clause = String::new();
-    let mut params: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(query.as_bytes()), Box::new(k)];
-    let mut next_idx = 3usize;
-
-    if let Some(et) = entity_type {
-        where_clause.push_str(&format!(
-            " AND entity_id IN (SELECT id FROM entities WHERE type = ?{next_idx})"
-        ));
-        params.push(Box::new(et.to_string()));
-        next_idx += 1;
-    }
-    if let Some(st) = status {
-        where_clause.push_str(&format!(
-            " AND entity_id IN (SELECT id FROM entities WHERE status = ?{next_idx})"
-        ));
-        params.push(Box::new(st.to_string()));
-    }
-    if exclude_tests {
-        // is_test_path is the registered scalar wrapping
-        // `index::gitignore::is_test_file` — the same predicate the
-        // indexer and FTS path use. NULL file_path rows are never
-        // test files, so is_test_path(NULL) = 0 keeps them.
-        where_clause.push_str(
-            " AND entity_id NOT IN (SELECT id FROM entities WHERE is_test_path(file_path) = 1)",
-        );
-    }
-
-    let sql = format!(
-        "SELECT entity_id, distance
-         FROM {}
-         WHERE embedding MATCH ?1 AND k = ?2{}
-         ORDER BY distance",
-        space.table(),
-        where_clause
-    );
-    let mut stmt = conn.prepare(&sql)?;
-    let param_refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
-    let rows = stmt.query_map(param_refs.as_slice(), |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, f32>(1)?))
-    })?;
-    let mut results = Vec::new();
-    for row in rows {
-        results.push(row?);
-    }
-    Ok(results)
-}
-
 #[cfg(test)]
 #[path = "embeddings_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "embed_provenance_tests.rs"]
+mod provenance_tests;

@@ -3,12 +3,12 @@
 use rusqlite::Connection;
 
 use super::StorageError;
-use super::migrations;
 use super::schema_v1;
+use super::{migrations, migrations_vec};
 
 /// Current schema version. Increment when migrations are added.
 /// Stored in `PRAGMA user_version`.
-pub const SCHEMA_VERSION: u32 = 13;
+pub const SCHEMA_VERSION: u32 = 14;
 
 /// Run all migrations to bring the database up to `SCHEMA_VERSION`.
 ///
@@ -84,18 +84,21 @@ fn migrate_inner(conn: &Connection, embedding_dim: usize) -> Result<(), StorageE
     }
 
     if current < 10 {
-        migrations::migrate_v10(conn)?;
+        migrations_vec::migrate_v10(conn)?;
     }
 
     if current < 11 {
-        migrations::migrate_v11(conn)?;
+        migrations_vec::migrate_v11(conn)?;
     }
 
     if current < 12 {
-        migrations::migrate_v12(conn)?;
+        migrations_vec::migrate_v12(conn)?;
     }
     if current < 13 {
-        migrations::migrate_v13(conn)?;
+        migrations_vec::migrate_v13(conn)?;
+    }
+    if current < 14 {
+        migrations_vec::migrate_v14(conn)?;
     }
 
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;

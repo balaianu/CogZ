@@ -183,8 +183,43 @@ pub fn run_context(
 
     let (config, storage) = crate::commands::open_repo_for_cli(repo)?;
 
-    let knowledge_embedding = query.and_then(|q| embed_query(&config, q));
-    let code_embedding = query.and_then(|q| embed_query_with_model(&config, q, true));
+    // Foreign-vector guard — see hooks/pack.rs. The provenance row is
+    // compared against the resolved id the write path stamps.
+    let (knowledge_ok, code_ok) = {
+        let conn = storage.conn();
+        (
+            cogz::storage::embeddings::space_provenance_matches(
+                &conn,
+                cogz::storage::embeddings::EmbeddingSpace::Knowledge,
+                &cogz::embed::resolve_model_id(
+                    cogz::embed::ModelType::Knowledge,
+                    &config.embedding.knowledge_model,
+                ),
+            ),
+            cogz::storage::embeddings::space_provenance_matches(
+                &conn,
+                cogz::storage::embeddings::EmbeddingSpace::Code,
+                &cogz::embed::resolve_model_id(
+                    cogz::embed::ModelType::Code,
+                    &config.embedding.code_model,
+                ),
+            ),
+        )
+    };
+    let knowledge_embedding = query.and_then(|q| {
+        if knowledge_ok {
+            embed_query(&config, q)
+        } else {
+            None
+        }
+    });
+    let code_embedding = query.and_then(|q| {
+        if code_ok {
+            embed_query_with_model(&config, q, true)
+        } else {
+            None
+        }
+    });
 
     let params = cogz::context::AssembleParams {
         mode,
