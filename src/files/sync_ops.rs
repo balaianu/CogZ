@@ -3,9 +3,8 @@ use std::path::{Path, PathBuf};
 use crate::files::entities::{EntityFile, FileEntityType};
 use crate::files::events;
 use crate::files::fm_json::fm_value_to_json;
-use crate::files::sync::{
-    SyncAction, SyncError, SyncFailure, SyncResult, content_hash, semantic_hash,
-};
+use crate::files::hash::{content_hash, semantic_hash};
+use crate::files::sync::{SyncAction, SyncError, SyncFailure, SyncResult};
 use crate::storage;
 use crate::storage::crud::{ENTITY_COLUMNS, Entity, EntityType};
 

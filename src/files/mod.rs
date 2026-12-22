@@ -11,6 +11,7 @@ pub mod entities;
 pub mod events;
 pub mod fm_json;
 pub mod frontmatter;
+pub mod hash;
 pub mod refs;
 pub mod reject;
 pub mod scan;
@@ -20,8 +21,6 @@ mod yaml_escape;
 
 pub use entities::{EntityFile, FileEntityType, read_entity_file, slugify, write_entity_file};
 pub use frontmatter::{FmValue, Frontmatter, FrontmatterError};
+pub use hash::{content_hash, semantic_hash};
 pub use scan::scan_entity_files;
-pub use sync::{
-    SyncError, SyncResult, content_hash, semantic_hash, sync_all, sync_incremental,
-    sync_single_file,
-};
+pub use sync::{SyncError, SyncResult, sync_all, sync_incremental, sync_single_file};
