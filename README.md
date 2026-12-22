@@ -327,10 +327,10 @@ See [Architecture](docs/design/architecture.md) for the full system design.
 | Linux x86_64 | Full | Auto-download | Yes | `install.sh` or npm |
 | Linux aarch64 | Full | Auto-download | Yes | `install.sh` or npm |
 | macOS arm64 (Apple Silicon) | Full | Auto-download | Yes | `install.sh` or npm |
-| macOS x86_64 (Intel) | Via Rosetta 2 | Auto-download | Yes | npm (arm64 binary under Rosetta) |
+| macOS x86_64 (Intel) | Unsupported | — | — | build from source (FTS-only) |
 | Windows x86_64 | Full | Auto-download | Yes | `install.ps1`, `install.sh` (Git Bash), or npm |
 
-**macOS Intel** has no native build because Microsoft dropped ONNX Runtime macOS Intel binaries after v1.22. The npm launcher resolves darwin-x64 to the arm64 build, which runs under Rosetta 2 — install Rosetta first (`softwareupdate --install-rosetta`) if the machine has never run an arm64 binary.
+**macOS Intel** is unsupported. Microsoft dropped ONNX Runtime macOS Intel binaries after v1.22, and no compatibility layer runs arm64 binaries on Intel hardware — Rosetta 2 works only in the other direction (x64 binaries on Apple Silicon). Building from source on Intel is possible but runs FTS-only, without embeddings.
 
 **Windows 10+** is required (bsdtar is bundled since build 17063, needed for ONNX Runtime auto-extraction).
 

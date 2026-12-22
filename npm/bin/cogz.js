@@ -9,15 +9,18 @@ const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 
-// node platform+arch -> platform package suffix.
-// darwin-x64 resolves to the arm64 build on purpose: Apple Silicon
-// machines running x64 node execute it through Rosetta 2. Intel-only
-// Macs are unsupported upstream.
+// node platform+arch -> platform package suffix. darwin-x64 is
+// deliberately absent: it once mapped to the arm64 package, but npm's
+// own platform filtering skips cpu:arm64 optional dependencies under
+// an x64 node process, so the mapping could never install anything —
+// it only produced the confusing "not installed" error. The honest
+// unsupported-platform error below is kinder. (Rosetta 2 translates
+// x64 binaries ON Apple Silicon; nothing runs arm64 binaries on
+// Intel Macs.)
 const PLATFORMS = {
   'linux-x64': { pkg: '@balaianu/cogz-linux-x64', bin: 'cogz' },
   'linux-arm64': { pkg: '@balaianu/cogz-linux-arm64', bin: 'cogz' },
   'darwin-arm64': { pkg: '@balaianu/cogz-darwin-arm64', bin: 'cogz' },
-  'darwin-x64': { pkg: '@balaianu/cogz-darwin-arm64', bin: 'cogz' },
   'win32-x64': { pkg: '@balaianu/cogz-win32-x64', bin: 'cogz.exe' },
 };
 
@@ -27,7 +30,10 @@ const target = PLATFORMS[key];
 if (!target) {
   process.stderr.write(
     `cogz: unsupported platform ${key}\n` +
-      'Supported: linux x64/arm64, macOS arm64, windows x64.\n' +
+      'Supported: linux x64/arm64, macOS arm64 (Apple Silicon), windows x64.\n' +
+      (key === 'darwin-x64'
+        ? 'macOS Intel is unsupported — Rosetta 2 runs x64 binaries on Apple Silicon, not the reverse.\n'
+        : '') +
       'For other platforms, use the curl installer or build from source:\n' +
       '  https://github.com/balaianu/CogZ#install\n'
   );

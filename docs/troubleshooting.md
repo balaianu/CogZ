@@ -17,9 +17,10 @@ verification still applies either way.
 
 **The installer says "Unsupported platform".**
 Supported: linux x64/arm64, macOS arm64, windows x64. macOS Intel is
-covered indirectly — the arm64 binary runs under Rosetta 2, and the npm
-shim resolves darwin-x64 to the arm64 build for exactly this reason.
-Anything else: build from source (`docs/dev/building.md`).
+unsupported — Rosetta 2 translates x64 binaries on Apple Silicon, not
+the reverse, so there is no way to run the arm64 build on Intel
+hardware. Anything else: build from source (`docs/dev/building.md`),
+FTS-only.
 
 **Windows: `install.sh` cannot find the checksum entry.**
 Fixed in 0.7.0 — the Windows line in SHA256SUMS uses binary-mode format
