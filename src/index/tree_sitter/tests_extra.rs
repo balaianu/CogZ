@@ -361,3 +361,29 @@ pub fn free() {}
     assert!(q.contains(&"Point::new"), "method naming unchanged: {q:?}");
     assert!(q.contains(&"free"), "free fn naming unchanged: {q:?}");
 }
+
+/// Trait default-method implementations are executable behavior —
+/// they must extract as entities with the same `Trait::method`
+/// naming impl methods use, or drift anchoring and call graphs
+/// ignore real behavior.
+#[test]
+fn extract_rust_trait_default_methods() {
+    let code = "
+trait Greet {
+    fn name(&self) -> &str;
+    fn hello(&self) -> String {
+        format!(\"hello {}\", self.name())
+    }
+}
+";
+    let entities = extract_entities(Path::new("lib.rs"), code, Language::Rust);
+    let q: Vec<&str> = entities
+        .iter()
+        .filter(|e| e.entity_type == "function")
+        .map(|e| e.properties["qualified_name"].as_str().unwrap())
+        .collect();
+    assert!(
+        q.contains(&"Greet::hello"),
+        "default method extracted: {q:?}"
+    );
+}

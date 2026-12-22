@@ -47,11 +47,29 @@ fn extract_rust_scope(
                     }
                 }
             }
-            "struct_item" | "enum_item" | "trait_item" => {
+            "struct_item" | "enum_item" => {
                 if let Some(mut entity) = extract_rust_type(&child, source, file_path, child.kind())
                 {
                     qualify(&mut entity, prefix);
                     entities.push(entity);
+                }
+            }
+            "trait_item" => {
+                if let Some(mut entity) = extract_rust_type(&child, source, file_path, child.kind())
+                {
+                    qualify(&mut entity, prefix);
+                    entities.push(entity);
+                }
+                // Trait bodies hold default method implementations —
+                // real executable behavior that belongs in the index
+                // exactly like impl methods.
+                if let Some(body) = child.child_by_field_name("body") {
+                    let type_name = child
+                        .child_by_field_name("name")
+                        .and_then(|n| node_text(&n, source))
+                        .unwrap_or_default();
+                    let nested = format!("{prefix}{type_name}::");
+                    extract_rust_scope(&body, source, file_path, &nested, entities);
                 }
             }
             "impl_item" => {

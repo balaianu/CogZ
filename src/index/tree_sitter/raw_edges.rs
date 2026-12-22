@@ -79,6 +79,18 @@ fn extract_rust_edges_scope(
                     extract_rust_edges_scope(&body, source, file_path, &nested, edges);
                 }
             }
+            "trait_item" => {
+                // Default method bodies inside traits hold call edges
+                // exactly like impl methods do.
+                if let Some(body) = child.child_by_field_name("body") {
+                    let type_name = child
+                        .child_by_field_name("name")
+                        .and_then(|n| node_text(&n, source))
+                        .unwrap_or_default();
+                    let nested = format!("{prefix}{type_name}::");
+                    extract_rust_edges_scope(&body, source, file_path, &nested, edges);
+                }
+            }
             "mod_item" => {
                 if let Some(body) = child.child_by_field_name("body") {
                     let mod_name = child
