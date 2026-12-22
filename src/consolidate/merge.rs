@@ -151,7 +151,18 @@ fn find_merge_candidates(
     }
 
     let mut seen_pairs = std::collections::HashSet::new();
-    let mut candidates = Vec::new();
+
+    // Phase 1 — DB work under the mutex: KNN similarity only. NLI
+    // confirmation is pure computation with no DB access and must not
+    // hold the lock: model inference blocks every other user of this
+    // storage for its duration (the entity_helpers write path moves
+    // NLI outside the lock for the same reason).
+    struct Unconfirmed<'a> {
+        survivor: &'a crate::storage::crud::Entity,
+        superseded: &'a crate::storage::crud::Entity,
+        similarity: f64,
+    }
+    let mut unconfirmed: Vec<Unconfirmed> = Vec::new();
 
     // Acquire the connection once for all KNN searches, instead of
     // re-acquiring the mutex per observation.
@@ -211,39 +222,56 @@ fn find_merge_candidates(
             }
             seen_pairs.insert(pair_key);
 
-            // NLI confirmation: only merge if both directions entail
-            // each other above the NLI threshold. This filters out
-            // related-but-distinct pairs and contradictions that have
-            // high embedding similarity but aren't true duplicates.
-            let nli_confirmed = confirm_duplicate_nli(
-                nli_model,
-                &survivor.content,
-                &superseded.content,
-                config.dedup_nli_threshold,
-            );
-
-            if !nli_confirmed && nli_model.is_some() {
-                tracing::debug!(
-                    "merge candidate {} ↔ {} skipped: NLI not confirmed (sim={:.2})",
-                    survivor.id,
-                    superseded.id,
-                    similarity
-                );
-                continue;
-            }
-
-            let reason = if nli_model.is_some() {
-                format!("{:.2} embedding similarity (NLI confirmed)", similarity)
-            } else {
-                format!("{:.2} embedding similarity (NLI unavailable)", similarity)
-            };
-
-            candidates.push(MergeCandidate {
-                survivor_id: survivor.id.clone(),
-                superseded_id: superseded.id.clone(),
-                reason,
+            unconfirmed.push(Unconfirmed {
+                survivor,
+                superseded,
+                similarity,
             });
         }
+    }
+
+    // Phase 2 — NLI confirmation with the mutex released.
+    drop(conn);
+    let mut candidates = Vec::new();
+    for pair in unconfirmed {
+        // NLI confirmation: only merge if both directions entail
+        // each other above the NLI threshold. This filters out
+        // related-but-distinct pairs and contradictions that have
+        // high embedding similarity but aren't true duplicates.
+        let nli_confirmed = confirm_duplicate_nli(
+            nli_model,
+            &pair.survivor.content,
+            &pair.superseded.content,
+            config.dedup_nli_threshold,
+        );
+
+        if !nli_confirmed && nli_model.is_some() {
+            tracing::debug!(
+                "merge candidate {} ↔ {} skipped: NLI not confirmed (sim={:.2})",
+                pair.survivor.id,
+                pair.superseded.id,
+                pair.similarity
+            );
+            continue;
+        }
+
+        let reason = if nli_model.is_some() {
+            format!(
+                "{:.2} embedding similarity (NLI confirmed)",
+                pair.similarity
+            )
+        } else {
+            format!(
+                "{:.2} embedding similarity (NLI unavailable)",
+                pair.similarity
+            )
+        };
+
+        candidates.push(MergeCandidate {
+            survivor_id: pair.survivor.id.clone(),
+            superseded_id: pair.superseded.id.clone(),
+            reason,
+        });
     }
 
     Ok(candidates)
