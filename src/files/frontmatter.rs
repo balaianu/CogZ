@@ -345,7 +345,9 @@ pub fn serialize(fm: &Frontmatter) -> String {
 /// Check if a string value needs quoting in YAML output.
 fn needs_quotes(s: &str) -> bool {
     if s.is_empty() {
-        return false;
+        // `key:` with nothing after it parses as null, not the empty
+        // string — empties must be quoted to round-trip.
+        return true;
     }
     // Quote if it contains special characters, starts with a digit,
     // or could be confused with a YAML keyword
@@ -368,6 +370,11 @@ fn needs_quotes(s: &str) -> bool {
         || s.contains('\'')
         || s.starts_with(' ')
         || s.ends_with(' ')
+        // Leading '-' is a block-sequence indicator to real parsers
+        // (`- watch out` scan-errors, bare `-` type-corrupts), and a
+        // leading '%' is a directive indicator — both scan-error.
+        || s.starts_with('-')
+        || s.starts_with('%')
         // Control chars (\n, \r, \t, NUL...) must be quoted+escaped:
         // a raw \n would split the entry into two lines on serialize,
         // and a trailing \r/\t is stripped by the parser's trim.

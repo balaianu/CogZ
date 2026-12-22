@@ -91,3 +91,31 @@ fn yaml_boolean_words_are_always_quoted() {
         );
     }
 }
+
+/// Emission shapes PyYAML scan-errors or type-corrupts on: empty
+/// strings (parse as null), leading '-' (block-sequence indicator),
+/// leading '%' (directive indicator). All three must emit quoted.
+#[test]
+fn serialize_quotes_yaml_hostile_shapes() {
+    for (input, needle) in [
+        ("", "title: \"\""),
+        ("- watch out", "title: \"- watch out\""),
+        ("-", "title: \"-\""),
+        ("%bad", "title: \"%bad\""),
+    ] {
+        let mut fm = Frontmatter::default();
+        fm.insert("title", FmValue::String(input.to_string()));
+        let out = serialize(&fm);
+        assert!(
+            out.contains(needle),
+            "input {input:?} must emit {needle:?}, got: {out}"
+        );
+        // And the round-trip preserves the exact string.
+        let parsed = parse(&out).unwrap();
+        let back = parsed.get("title").and_then(|v| match v {
+            FmValue::String(s) => Some(s.clone()),
+            _ => None,
+        });
+        assert_eq!(back.as_deref(), Some(input), "round-trip for {input:?}");
+    }
+}
