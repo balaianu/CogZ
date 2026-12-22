@@ -108,6 +108,20 @@ pub fn changed_source_files(
         }
     }
 
+    // Reconcile classification with worktree reality: the union of
+    // baseline→workdir and baseline→HEAD diffs can report Added for a
+    // file that was committed and then deleted without committing —
+    // absent in both workdir-diff endpoints, but `A` in the committed
+    // diff. Sending a missing file to the parser fails the read, pins
+    // the baseline, and skips deletion-side stale marking, leaving
+    // ghost entities. Whatever the diffs say, a path missing from the
+    // worktree needs the deletion path.
+    for entry in &mut changed {
+        if entry.change != ChangeType::Deleted && !repo_root.join(&entry.path).exists() {
+            entry.change = ChangeType::Deleted;
+        }
+    }
+
     changed.sort_by(|a, b| a.path.cmp(&b.path));
     Some(changed)
 }
@@ -288,5 +302,27 @@ mod tests {
         assert!(result.is_none());
 
         assert!(head_sha(dir.path()).is_none());
+    }
+    #[test]
+    fn committed_add_then_worktree_delete_classifies_deleted() {
+        let dir = TempDir::new().unwrap();
+        init_git_repo(dir.path());
+        write_file(dir.path(), "src/main.rs", "fn main() {}");
+        let base = commit_all(dir.path());
+
+        write_file(dir.path(), "src/new.rs", "fn new() {}");
+        commit_all(dir.path());
+        fs::remove_file(dir.path().join("src/new.rs")).unwrap();
+
+        let changed = changed_source_files(dir.path(), Some(&base)).unwrap();
+        let entry = changed
+            .iter()
+            .find(|c| c.path == *"src/new.rs")
+            .expect("the round-tripped file must appear in the union");
+        assert_eq!(
+            entry.change,
+            ChangeType::Deleted,
+            "missing from the worktree means the deletion path, whatever the diffs say"
+        );
     }
 }
