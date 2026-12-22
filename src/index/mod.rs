@@ -27,7 +27,7 @@ pub(crate) mod verify;
 #[cfg(test)]
 pub(crate) mod drift_test_support;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::config::Config;
 use crate::storage;
@@ -107,12 +107,7 @@ pub fn index_code(storage: &storage::Storage, repo_root: &Path, config: &Config)
     // reflects, and a failed scan reflects nothing new.
     if !result.had_write_failures {
         let conn = storage.conn();
-        let indexed: Vec<PathBuf> = parsed
-            .entities_by_file
-            .iter()
-            .map(|(p, _)| PathBuf::from(p))
-            .collect();
-        content_state::rebuild_indexed(&conn, repo_root, &indexed);
+        content_state::rebuild_indexed(&conn, repo_root, &parsed.content_hashes);
     }
 
     // Phase 5: auto-link knowledge entities to code entities.

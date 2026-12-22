@@ -116,11 +116,13 @@ pub fn reindex_files(
     // from entities_by_file, so they are never recorded here.
     if !result.had_write_failures {
         let conn = storage.conn();
-        for (file_path_str, _) in &parsed.entities_by_file {
-            crate::index::content_state::record_indexed(
+        for (file_path_str, hash, size) in &parsed.content_hashes {
+            crate::index::content_state::record_indexed_prehashed(
                 &conn,
                 file_path_str,
                 &repo_root.join(file_path_str),
+                hash,
+                *size,
             );
         }
     }

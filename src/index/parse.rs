@@ -7,6 +7,8 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::index::gitignore;
+use sha2::Digest;
+
 use crate::index::path_to_string;
 use crate::index::tree_sitter::{self, CodeEntity, Language, RawEdge};
 
@@ -25,6 +27,11 @@ pub struct ParsedFiles {
     /// Language detection failures do not set this — they are permanent
     /// (unsupported syntax), not transient (retryable).
     pub had_read_failures: bool,
+    /// (relative_path, sha256_hex, byte_len) of the exact bytes parsed,
+    /// for every successfully read file. Indexed-content state must be
+    /// recorded from these — re-reading the file at record time can
+    /// certify bytes the index never saw.
+    pub content_hashes: Vec<(String, String, u64)>,
 }
 
 /// Parse a list of source files. Reads each file, detects language,
@@ -40,6 +47,7 @@ pub struct ParsedFiles {
 pub fn parse_source_files(repo_root: &Path, rel_paths: &[PathBuf], max_bytes: u64) -> ParsedFiles {
     let mut entities_by_file: Vec<(String, Vec<CodeEntity>)> = Vec::new();
     let mut raw_edges_by_file: Vec<(String, Vec<RawEdge>)> = Vec::new();
+    let mut content_hashes: Vec<(String, String, u64)> = Vec::new();
     let mut failed_paths: HashSet<String> = HashSet::new();
     let mut had_read_failures = false;
 
@@ -120,6 +128,12 @@ pub fn parse_source_files(repo_root: &Path, rel_paths: &[PathBuf], max_bytes: u6
 
         let (entities, raw_edges) = tree_sitter::extract_all(rel_path, &source, language);
         let path_str = path_to_string(rel_path);
+        let digest = sha2::Sha256::digest(source.as_bytes());
+        let hash = digest
+            .iter()
+            .map(|b| format!("{:02x}", b))
+            .collect::<String>();
+        content_hashes.push((path_str.clone(), hash, source.len() as u64));
         entities_by_file.push((path_str.clone(), entities));
         raw_edges_by_file.push((path_str, raw_edges));
     }
@@ -129,6 +143,7 @@ pub fn parse_source_files(repo_root: &Path, rel_paths: &[PathBuf], max_bytes: u6
         raw_edges_by_file,
         failed_paths,
         had_read_failures,
+        content_hashes,
     }
 }
 

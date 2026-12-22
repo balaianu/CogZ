@@ -47,6 +47,33 @@ pub fn record_indexed(conn: &Connection, rel_path: &str, abs_path: &Path) {
     }
 }
 
+/// Record indexed content from the hash of the exact bytes the parse
+/// pass produced. mtime is re-stat at record time purely as a fast-path
+/// hint — the hash comparison is authoritative, and a stat mismatch
+/// only costs one rehash, never a wrong verdict.
+pub fn record_indexed_prehashed(
+    conn: &Connection,
+    rel_path: &str,
+    abs_path: &Path,
+    hash: &str,
+    size: u64,
+) {
+    let mtime_nanos = std::fs::metadata(abs_path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos() as i64)
+        .unwrap_or(0);
+    if let Err(e) = conn.execute(
+        "INSERT INTO file_index_state (path, sha256, size, mtime_nanos) \
+         VALUES (?1, ?2, ?3, ?4) \
+         ON CONFLICT(path) DO UPDATE SET sha256 = ?2, size = ?3, mtime_nanos = ?4",
+        rusqlite::params![rel_path, hash, size as i64, mtime_nanos],
+    ) {
+        tracing::warn!("failed to record indexed state for {}: {}", rel_path, e);
+    }
+}
+
 /// Drop the indexed-state row for a deleted file.
 pub fn remove_indexed(conn: &Connection, rel_path: &str) {
     if let Err(e) = conn.execute(
@@ -59,14 +86,13 @@ pub fn remove_indexed(conn: &Connection, rel_path: &str) {
 
 /// Rebuild the state table wholesale after a full scan. Deletes rows
 /// for files no longer indexed, then upserts the freshly indexed set.
-pub fn rebuild_indexed(conn: &Connection, repo_root: &Path, rel_paths: &[PathBuf]) {
+pub fn rebuild_indexed(conn: &Connection, repo_root: &Path, hashes: &[(String, String, u64)]) {
     if let Err(e) = conn.execute("DELETE FROM file_index_state", []) {
         tracing::warn!("failed to clear file index state: {}", e);
         return;
     }
-    for rel in rel_paths {
-        let rel_str = crate::index::path_to_string(rel);
-        record_indexed(conn, &rel_str, &repo_root.join(rel));
+    for (rel_str, hash, size) in hashes {
+        record_indexed_prehashed(conn, rel_str, &repo_root.join(rel_str), hash, *size);
     }
 }
 
