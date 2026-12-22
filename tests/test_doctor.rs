@@ -57,10 +57,32 @@ fn write_and_sync(
     let _ = sync_all(storage, cogz_dir);
 }
 
-fn make_old_and_rejected(storage: &Storage, id: &str, days: i64) {
+fn make_old_and_rejected(storage: &Storage, cogz_dir: &std::path::Path, id: &str, days: i64) {
+    // Mirror the production reject outcome: the canonical FILE says
+    // rejected first, then the DB row follows. Bare update_status is
+    // DB-only and leaves the file saying active — exactly the
+    // incoherence the canonical-status protection must refuse to
+    // prune, so harnesses may not take the shortcut.
+    let rel: String = {
+        let conn = storage.conn();
+        conn.query_row("SELECT file_path FROM entities WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })
+        .unwrap()
+    };
+    let path = if rel.starts_with(".cogz") {
+        cogz_dir.parent().unwrap_or(cogz_dir).join(&rel)
+    } else {
+        cogz_dir.join(&rel)
+    };
+    let old_date = (Utc::now() - Duration::days(days)).to_rfc3339();
+    let mut ef = cogz::files::read_entity_file(&path).unwrap();
+    ef.status = "rejected".to_string();
+    ef.updated_at = old_date.clone();
+    write_entity_file(&path, &ef).unwrap();
+
     let conn = storage.conn();
     update_status(&conn, id, "rejected").unwrap();
-    let old_date = (Utc::now() - Duration::days(days)).to_rfc3339();
     conn.execute(
         "UPDATE entities SET updated_at = ?1 WHERE id = ?2",
         [old_date, id.to_string()],
@@ -206,7 +228,7 @@ fn prune_dry_run_reports_candidates() {
 
     let obs = make_observation("Old obs", "content");
     write_and_sync(&storage, &cogz_dir, &obs, "observations/2026-08");
-    make_old_and_rejected(&storage, &obs.id, 100);
+    make_old_and_rejected(&storage, &cogz_dir, &obs.id, 100);
 
     let candidates = find_prune_candidates(&storage, &config);
     assert_eq!(candidates.len(), 1);
@@ -220,7 +242,7 @@ fn prune_confirm_deletes_file_and_creates_tombstone() {
 
     let obs = make_observation("Old obs", "content");
     write_and_sync(&storage, &cogz_dir, &obs, "observations/2026-08");
-    make_old_and_rejected(&storage, &obs.id, 100);
+    make_old_and_rejected(&storage, &cogz_dir, &obs.id, 100);
 
     let file_path = cogz_dir
         .join("observations/2026-08")
@@ -312,7 +334,7 @@ fn prune_preserves_graph_edges_to_tombstone() {
         insert_edge(&conn, &edge).unwrap();
     }
 
-    make_old_and_rejected(&storage, &obs.id, 100);
+    make_old_and_rejected(&storage, &cogz_dir, &obs.id, 100);
 
     let _report = run_prune(&storage, &config, &cogz_dir, true);
 
@@ -345,7 +367,7 @@ fn tombstone_limit_enforced() {
 
     // Now update all statuses to rejected and make them old.
     for (i, id) in ids.iter().enumerate() {
-        make_old_and_rejected(&storage, id, 100 + i as i64);
+        make_old_and_rejected(&storage, &cogz_dir, id, 100 + i as i64);
     }
 
     let mut config = config;

@@ -12,14 +12,14 @@
 490 src/consolidate/merge_tests.rs
 503 src/config/settings.rs
 525 src/index/sync/tests.rs
-529 tests/test_doctor.rs
+551 tests/test_doctor.rs
 538 src/context/compress.rs
 575 src/hooks/lifecycle.rs
 612 src/doctor/checks.rs
 615 tests/test_code_index.rs
 632 src/search/hybrid_tests.rs
 650 tests/test_consolidation.rs
-666 src/storage/usage.rs
+670 src/storage/usage.rs
 699 tests/test_context.rs
 771 src/search/hybrid.rs
 962 tests/test_search.rs
