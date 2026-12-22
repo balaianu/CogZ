@@ -15,6 +15,7 @@ pub mod handlers;
 pub mod lifecycle;
 mod lifecycle_helpers;
 pub mod nudge;
+mod pack;
 mod pack_record;
 mod payload;
 pub mod reindex;

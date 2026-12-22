@@ -7,14 +7,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::config::Config;
-use crate::context::{
-    AssembleParams, ContextMode, ContextPack, ContextSection, PackMetadata, assemble_context,
-};
-use crate::embed::OnnxEmbeddingModel;
+use crate::context::{ContextMode, ContextPack, ContextSection, PackMetadata};
 use crate::storage::{Storage, events};
-
-use super::lifecycle::LifecycleError;
 
 /// a report. The full queue lives in `cogz doctor`.
 const DRIFT_NOTICE_LIMIT: usize = 5;
@@ -117,6 +111,28 @@ pub(crate) fn scoped_rules_pack(
             return None;
         }
     };
+    // Committed rules are adversarial input — scoped delivery must
+    // drop injection shapes exactly like the main assembly path, or
+    // the file-save channel becomes the unfiltered way in.
+    let rules: Vec<_> = rules
+        .into_iter()
+        .filter(|rule| {
+            let text = format!(
+                "{}\n{}",
+                rule.title.clone().unwrap_or_default(),
+                rule.content
+            );
+            let hits = crate::security::scan_rule_content(&text);
+            if hits.is_empty() {
+                return true;
+            }
+            tracing::warn!(
+                rule = ?rule.title,
+                "scoped delivery dropping rule with injection shapes"
+            );
+            false
+        })
+        .collect();
     if rules.is_empty() {
         return None;
     }
@@ -339,52 +355,4 @@ pub(crate) fn prompt_file_tokens(prompt: &str) -> Vec<String> {
         })
         .map(crate::index::normalize_path)
         .collect()
-}
-
-/// Assemble a context pack, embedding the query with both models
-/// when available. The code embedding enables vector search over
-/// code entities (functions, classes, files) alongside knowledge.
-pub(crate) fn assemble_pack(
-    storage: &Arc<Storage>,
-    config: &Config,
-    query_model: &OnnxEmbeddingModel,
-    code_model: &OnnxEmbeddingModel,
-    mode: ContextMode,
-    query: Option<&str>,
-) -> Result<ContextPack, LifecycleError> {
-    let knowledge_embedding = query.and_then(|q| {
-        use crate::embed::EmbeddingModel;
-        query_model
-            .embed_query(&[q])
-            .ok()
-            .and_then(|v| v.into_iter().next())
-    });
-
-    let code_embedding = query.and_then(|q| {
-        use crate::embed::EmbeddingModel;
-        code_model
-            .embed_query(&[q])
-            .ok()
-            .and_then(|v| v.into_iter().next())
-    });
-
-    let pack = {
-        let conn = storage.conn();
-        assemble_context(
-            &conn,
-            &AssembleParams {
-                mode,
-                query,
-                knowledge_embedding: knowledge_embedding.as_deref(),
-                code_embedding: code_embedding.as_deref(),
-                max_tokens: None,
-                include_stale: false,
-                // Hook-fired packs are real deliveries by definition.
-                record_usage: true,
-            },
-            config,
-        )?
-    };
-
-    Ok(pack)
 }

@@ -20,7 +20,7 @@ use serde_json::json;
 use crate::config::Config;
 use crate::context::{ContextMode, ContextPack};
 use crate::embed::{NliModel, OnnxEmbeddingModel};
-use crate::hooks::lifecycle_helpers::*;
+use crate::hooks::{lifecycle_helpers::*, pack::assemble_pack};
 use crate::storage::{Storage, events};
 
 /// Which lifecycle event triggered the hook.
