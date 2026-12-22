@@ -17,24 +17,6 @@ pub use super::slugs::{sanitize_category, slug_with_hash, slugify};
 #[cfg(test)]
 pub(crate) use super::slugs::MAX_SLUG_LEN;
 
-/// Convert a frontmatter value to a JSON value for storage in the
-/// entity `properties` field.
-pub fn fm_value_to_json(value: &FmValue) -> serde_json::Value {
-    match value {
-        FmValue::String(s) => serde_json::Value::String(s.clone()),
-        FmValue::Float(f) => {
-            serde_json::Value::Number(serde_json::Number::from_f64(*f).unwrap_or(0.into()))
-        }
-        FmValue::Int(i) => serde_json::Value::Number((*i).into()),
-        FmValue::Bool(b) => serde_json::Value::Bool(*b),
-        FmValue::Array(a) => serde_json::Value::Array(
-            a.iter()
-                .map(|s| serde_json::Value::String(s.clone()))
-                .collect(),
-        ),
-    }
-}
-
 /// The entity types that are file-backed (not code entities).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileEntityType {
@@ -242,6 +224,23 @@ impl EntityFile {
             .and_then(|v| v.as_array())
             .map(|a| a.to_vec())
             .unwrap_or_default();
+
+        // Non-finite floats (nan/inf/1e999 literals) are not
+        // JSON-representable — the DB conversion would silently
+        // store 0.0, diverging the DB from the canonical file.
+        // Reject the file instead, same as invalid timestamps.
+        for (key, value) in &fm.entries {
+            if let FmValue::Float(f) = value
+                && !f.is_finite()
+            {
+                return Err(FrontmatterError::Parse {
+                    line: 0,
+                    message: format!(
+                        "invalid {key} '{f}': non-finite floats are not representable"
+                    ),
+                });
+            }
+        }
 
         // Validate that every reference ID is a well-formed UUID.
         // Dangling or malformed references break graph edges and
