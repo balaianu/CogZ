@@ -45,6 +45,15 @@ pub fn run_reset(repo: &Path, purge: bool, confirm: bool) -> anyhow::Result<()> 
     let _file_guard = cogz::storage::lock_repo_file(&db_path)
         .context("cannot acquire .cogz/.lock — another cogz process holds it")?;
 
+    // A symlinked db leaf is how a hostile clone redirects the WAL
+    // checkpoint's writes into a victim database outside the repo —
+    // enforce the same leaf guard storage open does before touching it.
+    if db_path.exists() {
+        cogz::security::ensure_writeable_leaf(&db_path).map_err(|e| {
+            anyhow::anyhow!("refusing to reset through symlinked database leaf: {e}")
+        })?;
+    }
+
     // Flush the WAL into the main file before unlinking so a concurrent
     // reader's committed rows aren't stranded in a deleted -wal.
     if db_path.exists() {
