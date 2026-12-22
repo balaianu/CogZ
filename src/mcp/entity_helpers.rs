@@ -91,6 +91,16 @@ pub fn write_and_sync(
     let relative_path = path.strip_prefix(cogz_dir).unwrap_or(&path);
     let sync_result = sync_single_file(storage, cogz_dir, &relative_path.to_string_lossy());
     if !sync_result.errors.is_empty() {
+        // Roll back the write: the agent is told creation failed, and a
+        // retry with a fresh UUID must not meet this file again as a
+        // duplicate. Same consistency contract as update_knowledge.
+        if let Err(e) = std::fs::remove_file(&path) {
+            tracing::warn!(
+                "failed to roll back entity file {} after sync failure: {}",
+                path.display(),
+                e
+            );
+        }
         let err = &sync_result.errors[0];
         return Err(mcp_error(
             "db_error",
