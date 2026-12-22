@@ -27,6 +27,9 @@ pub async fn record_observation(
     validate_write_fields(&title, &params.content, None)?;
     validate_uuid_list("references", params.references.as_deref())?;
     validate_uuid_list("supporting_ids", params.supporting_ids.as_deref())?;
+    if let Some(source) = params.source.as_deref() {
+        crate::mcp::validate::validate_bounded_field("source", source)?;
+    }
     let repo = resolve_repo_blocking(server, &params.repo).await?;
     let storage = repo.storage.clone();
     let config = repo.config.clone();
@@ -324,6 +327,7 @@ pub async fn create_entity(
             let category = params.category.ok_or_else(|| {
                 mcp_invalid_parameter("category is required for knowledge entities")
             })?;
+            crate::mcp::validate::validate_bounded_field("category", &category)?;
             create_knowledge(
                 server,
                 Parameters(CreateKnowledgeParams {

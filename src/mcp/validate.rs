@@ -14,6 +14,12 @@ use crate::mcp::errors::mcp_invalid_parameter;
 /// produce canonical files the parser rejects on every later sync.
 pub fn validate_uuid_list(field: &str, values: Option<&[String]>) -> Result<(), McpError> {
     if let Some(values) = values {
+        if values.len() > MAX_UUID_LIST_ENTRIES {
+            return Err(mcp_invalid_parameter(&format!(
+                "{field} has {} entries (max {MAX_UUID_LIST_ENTRIES})",
+                values.len()
+            )));
+        }
         for v in values {
             if uuid::Uuid::parse_str(v).is_err() {
                 return Err(mcp_invalid_parameter(&format!(
@@ -44,6 +50,12 @@ pub fn validate_confidence(confidence: Option<f64>) -> Result<(), McpError> {
 pub const MAX_TITLE_CHARS: usize = 200;
 pub const MAX_CONTENT_BYTES: usize = 256 * 1024;
 pub const MAX_TAGS: usize = 32;
+/// Per-entry caps: without them a single write can carry hundred-
+/// megabyte tags or millions of references while content stays under
+/// the byte cap — landing the oversized canonical file anyway.
+pub const MAX_TAG_CHARS: usize = 100;
+pub const MAX_FIELD_CHARS: usize = 200;
+pub const MAX_UUID_LIST_ENTRIES: usize = 128;
 
 /// Validate title (≤ 200 chars), content (≤ 256 KiB), and tag count
 /// (≤ 32) for create/update write tools. `title`/`tags` are validated
@@ -65,12 +77,32 @@ pub fn validate_write_fields(
             content.len()
         )));
     }
-    if let Some(tags) = tags
-        && tags.len() > MAX_TAGS
-    {
+    if let Some(tags) = tags {
+        if tags.len() > MAX_TAGS {
+            return Err(mcp_invalid_parameter(&format!(
+                "tags has {} entries (max {MAX_TAGS})",
+                tags.len()
+            )));
+        }
+        for tag in tags {
+            let len = tag.chars().count();
+            if len > MAX_TAG_CHARS {
+                return Err(mcp_invalid_parameter(&format!(
+                    "tag is {len} chars (max {MAX_TAG_CHARS})"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Validate a bounded free-text metadata field (category, source,
+/// reason) — same boundary purpose as the title cap.
+pub fn validate_bounded_field(field: &str, value: &str) -> Result<(), McpError> {
+    let len = value.chars().count();
+    if len > MAX_FIELD_CHARS {
         return Err(mcp_invalid_parameter(&format!(
-            "tags has {} entries (max {MAX_TAGS})",
-            tags.len()
+            "{field} is {len} chars (max {MAX_FIELD_CHARS})"
         )));
     }
     Ok(())
