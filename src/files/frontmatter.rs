@@ -5,7 +5,6 @@
 //! multi-line strings. This avoids a full YAML dependency for what is
 //! a very constrained format.
 
-
 use super::yaml_escape;
 
 use thiserror::Error;

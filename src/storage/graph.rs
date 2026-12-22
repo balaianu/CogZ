@@ -136,7 +136,11 @@ pub fn get_edges_involving_batch_budgeted(
         "derived_from",
         "promoted_from",
     ];
-    let tier0_list = TIER0.iter().map(|t| format!("'{t}'")).collect::<Vec<_>>().join(",");
+    let tier0_list = TIER0
+        .iter()
+        .map(|t| format!("'{t}'"))
+        .collect::<Vec<_>>()
+        .join(",");
 
     // Two passes: tier-0 types first, everything else second. Within
     // each pass, chunks stream unordered under a hard LIMIT — the

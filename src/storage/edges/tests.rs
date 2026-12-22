@@ -197,7 +197,10 @@ fn budgeted_truncation_keeps_tier0_edges() {
             .unwrap();
     assert_eq!(edges.len(), 10, "budget must be a hard cap");
     let tier0 = edges.iter().filter(|(_, _, t)| t == "references").count();
-    assert_eq!(tier0, 3, "all curated edges must survive truncation: {edges:?}");
+    assert_eq!(
+        tier0, 3,
+        "all curated edges must survive truncation: {edges:?}"
+    );
 }
 
 #[test]
