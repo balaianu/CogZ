@@ -216,4 +216,6 @@ Config is validated at startup. The following are checked:
 - `retention.observation_prune_after_days` is > 0
 - All token budgets are > 0
 
+Token counts use the chars/4 heuristic, which underestimates for dense code and CJK text (up to ~2.6x in real tokens). Treat budgets as approximate ceilings and leave headroom rather than sizing to the exact context window.
+
 Invalid config exits with an error message before any DB or file operations occur.

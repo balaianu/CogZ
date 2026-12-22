@@ -8,8 +8,8 @@
 use super::ContextSection;
 use super::modes::ContextMode;
 
-/// Estimate token count using the chars/4 heuristic.
-/// Overestimates for code (safe — packs come in under budget).
+/// Estimate token count using the chars/4 heuristic. UNDERestimates
+/// for dense code and CJK (up to ~2.6x) — budgets are approximate.
 pub fn estimate_tokens(text: &str) -> usize {
     text.chars().count() / 4
 }
