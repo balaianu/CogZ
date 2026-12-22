@@ -2,7 +2,7 @@
 
 CogZ uses SQLite with WAL mode. The schema is versioned via `PRAGMA user_version`. Migrations are forward-only and idempotent.
 
-**Current schema version:** 11
+**Current schema version:** 12
 
 ## Tables
 
@@ -92,6 +92,17 @@ Domain event log. Only domain events are recorded — never indexing operations.
 **Indexes:** `idx_events_type`, `idx_events_entity`.
 
 **Event types:** `observation_created`, `observation_edited`, `observation_rejected`, `rule_created`, `rule_edited`, `rule_promoted`, `knowledge_created`, `knowledge_updated`, `knowledge_merged`, `contradiction_found`, `code_changed`, `session_start`, `prompt_submit`, `pre_tool_use`, `post_tool_use`, `file_save`, `session_end`, `stop`.
+
+### `file_index_state`
+
+Per-file record of what content was actually indexed — the content-aware half of change detection.
+
+| Column | Type | Purpose |
+|---|---|---|
+| `path` | TEXT PRIMARY KEY | Repo-relative source file path. |
+| `sha256` | TEXT | Hash of the indexed file bytes. |
+| `size` | INTEGER | File size at index time (stat fast path). |
+| `mtime_nanos` | INTEGER | Modification time at index time (stat fast path). |
 
 ### `meta`
 
@@ -226,9 +237,14 @@ Adds the `vec_rowid` table and backfills it from both vec0 tables — the only d
 
 Adds `entities.search_terms` (default `''`) and recreates `entities_fts` as a three-column FTS table — `(title, content, search_terms)` — with matching triggers and a full `rebuild`. When `index.split_identifiers` is enabled, `insert_entity`/`update_entity` derive camelCase/PascalCase/digit subtokens from the title into `search_terms`, closing the identifier tokenization gap (`verifyAuthToken` was previously a single opaque unicode61 token). Rows written while the flag is off keep `''`; `bm25` weights the column below title and content (`0.5`). The FTS rebuild is linear in content size: measured at 0.07 s for 2.9k entities (4.6 MB of content) and 2.0 s for 86k entities (138 MB). Hooks never run it inline — a `--hook-json` capture that finds a pending migration spawns `reindex-bg` and returns no output.
 
-### v11 — Canonical entity timestamps
+#### v11 — Canonical entity timestamps
 
 Rewrites `entities.created_at`/`updated_at` to fixed-width UTC form (`YYYY-MM-DDTHH:MM:SS.ffffffZ`). Entity timestamps arrive as arbitrary valid RFC 3339 from canonical files — mixed UTC offsets and fractional precision make lexicographic order diverge from instant order, which inverted recency ordering and could pick the wrong merge survivor. After this migration the write funnel in `crud` normalizes every write, so string order remains instant order. Rows that fail to parse are left unchanged.
+
+
+### v12 — Indexed-content state per file
+
+Adds `file_index_state (path PRIMARY KEY, sha256, size, mtime_nanos)` — a record of what content was actually indexed for each source file. Git diff compares the working tree against the baseline commit, but the baseline says what was committed, not what was indexed: a file edited, hook-reindexed, then reverted to baseline content produces an empty diff while the index still carries the intermediate content. Incremental reindex compares disk content against this table (stat fast path, hash on stat mismatch) and reindexes drifted files. Files without a row are treated as drifted, so the first reindex after this migration re-parses everything once — which also heals any drift accumulated before tracking existed.
 
 ## Version checking
 

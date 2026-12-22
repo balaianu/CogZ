@@ -8,6 +8,7 @@ pub mod auto_link;
 pub mod baseline;
 pub mod cochange;
 pub mod code_graph;
+pub mod content_state;
 pub mod detection;
 pub mod drift;
 pub mod git_diff;
@@ -100,6 +101,20 @@ pub fn index_code(storage: &storage::Storage, repo_root: &Path, config: &Config)
         );
     }
 
+    // Rebuild the indexed-content state wholesale: a full scan is
+    // the one place the entire indexed set is known. Skipped on
+    // write failure — the rows are claims about what the index
+    // reflects, and a failed scan reflects nothing new.
+    if !result.had_write_failures {
+        let conn = storage.conn();
+        let indexed: Vec<PathBuf> = parsed
+            .entities_by_file
+            .iter()
+            .map(|(p, _)| PathBuf::from(p))
+            .collect();
+        content_state::rebuild_indexed(&conn, repo_root, &indexed);
+    }
+
     // Phase 5: auto-link knowledge entities to code entities.
     match auto_link::sync_auto_links(storage) {
         Some(link_count) if link_count > 0 => {
@@ -146,6 +161,31 @@ pub fn reindex_code(
 
     let changed = detection::detect_changed_files(repo_root, baseline.as_deref());
 
+    // Content-aware drift detection: git diff compares against the
+    // baseline commit, but the baseline says what was committed, not
+    // what was indexed. A file edited, hook-reindexed, then reverted
+    // produces an empty diff while the index carries intermediate
+    // content. Comparing disk content against the recorded
+    // indexed-content state catches what git cannot see.
+    let drifted: Vec<detection::ChangedFile> = match &changed {
+        Some(_) => {
+            let source_paths = gitignore::scan_source_files(&gitignore::ScanConfig {
+                root: repo_root,
+                allow: &config.index.allow,
+                deny: &config.index.deny,
+            });
+            let conn = storage.conn();
+            content_state::detect_drift(&conn, repo_root, &source_paths)
+                .into_iter()
+                .map(|path| detection::ChangedFile {
+                    path,
+                    change: detection::ChangeType::Modified,
+                })
+                .collect()
+        }
+        None => Vec::new(),
+    };
+
     match changed {
         Some(files) if !files.is_empty() => {
             // Git reports every changed tracked file, but scan policy
@@ -154,7 +194,7 @@ pub fn reindex_code(
             // tracked file, or a hidden-path rename must not re-enter
             // the index through the incremental path. Deleted files are
             // exempt — they are only stale-marked, never read.
-            let files: Vec<_> = files
+            let mut files: Vec<_> = files
                 .into_iter()
                 .filter(|f| {
                     f.change == detection::ChangeType::Deleted
@@ -166,6 +206,16 @@ pub fn reindex_code(
                         )
                 })
                 .collect();
+            {
+                let present: std::collections::HashSet<_> =
+                    files.iter().map(|f| f.path.clone()).collect();
+                files.extend(
+                    drifted
+                        .iter()
+                        .filter(|f| !present.contains(&f.path))
+                        .cloned(),
+                );
+            }
             if files.is_empty() {
                 baseline::update_baseline(storage, repo_root);
                 return ReindexResult {
@@ -184,6 +234,20 @@ pub fn reindex_code(
             result
         }
         Some(_files) => {
+            // Git sees no changes — but content drift is invisible to
+            // git. Drifted files are processed exactly like a diff hit.
+            if !drifted.is_empty() {
+                let result = reindex::reindex_files(
+                    storage,
+                    repo_root,
+                    &drifted,
+                    config.index.max_file_bytes,
+                );
+                if baseline::should_update_baseline(result.had_failures()) {
+                    baseline::update_baseline(storage, repo_root);
+                }
+                return result;
+            }
             // No changes — just update the baseline commit.
             baseline::update_baseline(storage, repo_root);
             ReindexResult {

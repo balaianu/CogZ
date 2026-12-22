@@ -108,12 +108,38 @@ pub fn reindex_files(
         result.had_write_failures = true;
     }
 
+    // Record what content was actually indexed — the content-aware
+    // half of change detection. Only on a clean batch: rows are the
+    // claim "the index reflects exactly this content", so write
+    // failures must leave the old state in place and the next pass
+    // re-detects the drift. Files that failed to read are absent
+    // from entities_by_file, so they are never recorded here.
+    if !result.had_write_failures {
+        let conn = storage.conn();
+        for (file_path_str, _) in &parsed.entities_by_file {
+            crate::index::content_state::record_indexed(
+                &conn,
+                file_path_str,
+                &repo_root.join(file_path_str),
+            );
+        }
+    }
+
     // Mark deleted files' code entities as stale.
     let deleted_paths: Vec<PathBuf> = deleted.iter().map(|f| f.path.clone()).collect();
     if !deleted_paths.is_empty() {
         match sync::mark_stale_for_deleted_files(storage, &deleted_paths) {
             Some(count) => result.marked_stale += count,
             None => result.had_write_failures = true,
+        }
+        {
+            let conn = storage.conn();
+            for p in &deleted_paths {
+                crate::index::content_state::remove_indexed(
+                    &conn,
+                    &crate::index::path_to_string(p),
+                );
+            }
         }
         // Collect the IDs of stale-marked entities for knowledge flagging.
         // Chunk the query to stay below SQLite's 999-variable limit:

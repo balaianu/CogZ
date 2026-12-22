@@ -357,3 +357,23 @@ pub(super) fn migrate_v11(conn: &Connection) -> Result<(), StorageError> {
     }
     Ok(())
 }
+
+/// v12 adds `file_index_state` — per-file records of what content was
+/// actually indexed (sha256 + stat metadata). Git diff compares the
+/// working tree against the baseline commit, but the baseline says
+/// what was committed, not what was indexed: modify-then-revert
+/// produces an empty diff while the index carries intermediate
+/// content. This table is the content-aware half of change detection.
+pub(super) fn migrate_v12(conn: &Connection) -> Result<(), StorageError> {
+    conn.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS file_index_state (
+            path TEXT PRIMARY KEY,
+            sha256 TEXT NOT NULL,
+            size INTEGER NOT NULL,
+            mtime_nanos INTEGER NOT NULL
+        );
+        "#,
+    )?;
+    Ok(())
+}
