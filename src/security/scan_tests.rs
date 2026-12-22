@@ -268,3 +268,37 @@ fn lowercase_charset_discrimination_avoids_false_positives() {
         );
     }
 }
+
+/// Lowercase unquoted env-style assignments are the most common
+/// dotenv shape — `api_key=abcdefgh1234` — but the scanner's unquoted
+/// pattern only matched UPPERCASE key names, so the lowercase form
+/// slipped through into canonical files. Teeth: before the fix none
+/// of these detected.
+#[test]
+fn unquoted_lowercase_credentials_detected() {
+    for content in [
+        "api_key=abcdefgh1234",
+        "password=hunter2xyz99",
+        "aws_secret=x9y8z7w6v5u4",
+        "auth_token=a1b2c3d4e5f6",
+        "  api_key=abcdefgh1234",
+    ] {
+        assert!(
+            scan_content("title", content).is_some(),
+            "must detect: {content}"
+        );
+    }
+}
+
+/// The confirm gate must keep working for lowercase keys too:
+/// setting-shaped values without digit/uppercase entropy and under
+/// 16 lowercase chars are not credentials.
+#[test]
+fn lowercase_setting_names_still_pass() {
+    for content in ["sort_key=created_at", "api_key=short", "token=none"] {
+        assert!(
+            scan_content("title", content).is_none(),
+            "must not flag: {content}"
+        );
+    }
+}

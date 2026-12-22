@@ -162,13 +162,15 @@ static PATTERNS: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
             r"-----BEGIN ENCRYPTED PRIVATE KEY-----",
         ),
         // Env-file-style assignments with unquoted values: API_KEY=x
-        // at line start. The value must start and stay unquoted —
-        // [^\s"'] keeps KEY = "x" in the quoted-pattern lane instead.
+        // at line start. Case-insensitive — lowercase dotenv style
+        // (`api_key=...`) is the most common shape in the wild. The
+        // value must start and stay unquoted — [^\s"'] keeps
+        // KEY = "x" in the quoted-pattern lane instead.
         Pattern {
             confirm: Some(credential_like_value),
             ..Pattern::new(
                 SecretKind::GenericCredential,
-                r#"(?m)^\s*[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)\s*=\s*[^\s"']{8,}"#,
+                r#"(?im)^\s*[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)\s*=\s*[^\s"']{8,}"#,
             )
         },
     ]
