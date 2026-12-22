@@ -113,7 +113,8 @@ pub fn run_embed_bg(args: &EmbedBgArgs) -> anyhow::Result<()> {
         let embeddings = cogz::files::embed_sync::embed_entities(&model, &cache, chunk);
         if !embeddings.is_empty() {
             let mut conn = storage.conn();
-            total_embedded += cogz::files::embed_sync::store_embeddings(&mut conn, &embeddings);
+            total_embedded +=
+                cogz::files::embed_sync::store_embeddings(&mut conn, &embeddings, model.model_id());
         }
     }
 

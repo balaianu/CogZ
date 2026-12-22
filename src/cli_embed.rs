@@ -53,6 +53,10 @@ pub fn embed_synced(
 
     // Phase 2: embed knowledge entities inline (fast — few entities)
     let mut all_embeddings = Vec::new();
+    // The provenance stamp must be the resolved id — the raw config
+    // string is empty when the default model is in use, while every
+    // other write path stamps the resolved default.
+    let mut knowledge_model_id = String::new();
 
     if !knowledge_entities.is_empty() {
         let model = OnnxEmbeddingModel::with_resource_config(
@@ -64,6 +68,7 @@ pub fn embed_synced(
             config.embedding.model_min_free_mb,
         );
         if model.model_files_exist() {
+            knowledge_model_id = model.model_id().to_string();
             all_embeddings.extend(cogz::files::embed_sync::embed_entities(
                 &model,
                 &cache,
@@ -75,7 +80,7 @@ pub fn embed_synced(
     // Phase 3: store knowledge vectors under the lock
     if !all_embeddings.is_empty() {
         let mut conn = storage.conn();
-        cogz::files::embed_sync::store_embeddings(&mut conn, &all_embeddings);
+        cogz::files::embed_sync::store_embeddings(&mut conn, &all_embeddings, &knowledge_model_id);
     }
 
     // Phase 4: embed code entities inline if there are few enough,
@@ -138,7 +143,7 @@ fn embed_code_inline(
         return 0;
     }
     let mut conn = storage.conn();
-    cogz::files::embed_sync::store_embeddings(&mut conn, &embeddings)
+    cogz::files::embed_sync::store_embeddings(&mut conn, &embeddings, model.model_id())
 }
 
 /// Spawn a background process to embed code entities. The index

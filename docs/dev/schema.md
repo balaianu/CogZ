@@ -2,7 +2,7 @@
 
 CogZ uses SQLite with WAL mode. The schema is versioned via `PRAGMA user_version`. Migrations are forward-only and idempotent.
 
-**Current schema version:** 12
+**Current schema version:** 13
 
 ## Tables
 
@@ -245,6 +245,10 @@ Rewrites `entities.created_at`/`updated_at` to fixed-width UTC form (`YYYY-MM-DD
 ### v12 — Indexed-content state per file
 
 Adds `file_index_state (path PRIMARY KEY, sha256, size, mtime_nanos)` — a record of what content was actually indexed for each source file. Git diff compares the working tree against the baseline commit, but the baseline says what was committed, not what was indexed: a file edited, hook-reindexed, then reverted to baseline content produces an empty diff while the index still carries the intermediate content. Incremental reindex compares disk content against this table (stat fast path, hash on stat mismatch) and reindexes drifted files. Files without a row are treated as drifted, so the first reindex after this migration re-parses everything once — which also heals any drift accumulated before tracking existed.
+
+### v13 — Embedding-model provenance per vector space
+
+Adds `embedding_provenance (space PRIMARY KEY, model_id)` — a record of which model produced the vectors in each embedding space. Vectors are only comparable within one model's space, but nothing previously stopped a same-dimension model switch from mixing old and new vectors in one table, silently corrupting semantic search. `store_embeddings` now stamps the space on first write and, on a model change, wipes the foreign vectors so mixed-space similarity can never be computed; wiped entities surface through missing-embedding discovery and re-embed on the next embed run.
 
 ## Version checking
 

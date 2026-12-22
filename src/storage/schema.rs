@@ -8,7 +8,7 @@ use super::schema_v1;
 
 /// Current schema version. Increment when migrations are added.
 /// Stored in `PRAGMA user_version`.
-pub const SCHEMA_VERSION: u32 = 12;
+pub const SCHEMA_VERSION: u32 = 13;
 
 /// Run all migrations to bring the database up to `SCHEMA_VERSION`.
 ///
@@ -93,6 +93,9 @@ fn migrate_inner(conn: &Connection, embedding_dim: usize) -> Result<(), StorageE
 
     if current < 12 {
         migrations::migrate_v12(conn)?;
+    }
+    if current < 13 {
+        migrations::migrate_v13(conn)?;
     }
 
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;

@@ -58,7 +58,7 @@ fn main() -> anyhow::Result<()> {
     );
 
     let mut conn = storage.conn();
-    let stored = store_embeddings(&mut conn, &embedded);
+    let stored = store_embeddings(&mut conn, &embedded, model.model_id());
     eprintln!("stored {}/{}", stored, entities.len());
     anyhow::ensure!(
         stored == entities.len(),

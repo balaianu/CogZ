@@ -377,3 +377,19 @@ pub(super) fn migrate_v12(conn: &Connection) -> Result<(), StorageError> {
     )?;
     Ok(())
 }
+
+/// v13 records embedding-model provenance per vector space. Without
+/// it, a same-dimension model switch leaves foreign vectors in the
+/// tables and semantic search silently compares across incompatible
+/// spaces.
+pub(super) fn migrate_v13(conn: &Connection) -> Result<(), StorageError> {
+    conn.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS embedding_provenance (
+            space TEXT PRIMARY KEY,
+            model_id TEXT NOT NULL
+        );
+        "#,
+    )?;
+    Ok(())
+}

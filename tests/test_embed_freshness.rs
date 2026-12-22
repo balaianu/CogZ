@@ -30,6 +30,7 @@ fn stale_embedding_does_not_overwrite_fresh_content() {
     let stored = store_embeddings(
         &mut conn,
         &embed_entities(&model, &cache, &[entity.clone()]),
+        "test-model",
     );
     assert_eq!(stored, 1);
     let v1_vec = storage::embeddings::get_embedding(&conn, "e1")
@@ -53,7 +54,7 @@ fn stale_embedding_does_not_overwrite_fresh_content() {
             e
         }],
     );
-    assert_eq!(store_embeddings(&mut conn, &stale), 0);
+    assert_eq!(store_embeddings(&mut conn, &stale, "test-model"), 0);
     assert_eq!(
         storage::embeddings::get_embedding(&conn, "e1")
             .unwrap()
@@ -64,7 +65,7 @@ fn stale_embedding_does_not_overwrite_fresh_content() {
 
     // A correctly pinned write for the current content still lands.
     let fresh = embed_entities(&model, &cache, &[entity]);
-    assert_eq!(store_embeddings(&mut conn, &fresh), 1);
+    assert_eq!(store_embeddings(&mut conn, &fresh, "test-model"), 1);
 }
 
 #[test]
@@ -80,6 +81,6 @@ fn embedding_for_deleted_entity_is_skipped() {
     let pinned = embed_entities(&model, &cache, &[entity]);
     storage::crud::delete_entity(&conn, "e1").unwrap();
 
-    assert_eq!(store_embeddings(&mut conn, &pinned), 0);
+    assert_eq!(store_embeddings(&mut conn, &pinned, "test-model"), 0);
     assert_eq!(storage::embeddings::count_embeddings(&conn).unwrap(), 0);
 }

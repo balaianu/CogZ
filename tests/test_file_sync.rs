@@ -397,7 +397,7 @@ fn sync_drops_embeddings_for_deleted_files_active_and_stale() {
     let embeddings = embed_entities(&model, &cache, &entities);
     {
         let mut conn = storage.conn();
-        store_embeddings(&mut conn, &embeddings);
+        store_embeddings(&mut conn, &embeddings, "mock-model");
     }
 
     // Stale B file-first (stale_reason written to frontmatter), resync —

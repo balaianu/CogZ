@@ -28,7 +28,7 @@ fn embed_and_store(
     entities: &[Entity],
 ) -> usize {
     let embeddings = embed_entities(model, cache, entities);
-    store_embeddings(conn, &embeddings)
+    store_embeddings(conn, &embeddings, "mock-model")
 }
 
 #[test]
@@ -84,7 +84,7 @@ fn embed_entities_uses_cache_on_second_call() {
     let cache = EmbeddingCache::new();
 
     let embeddings1 = embed_entities(&model, &cache, std::slice::from_ref(&entity));
-    store_embeddings(&mut conn, &embeddings1);
+    store_embeddings(&mut conn, &embeddings1, "mock-model");
     assert_eq!(cache.misses(), 1);
     assert_eq!(cache.hits(), 0);
 
@@ -92,7 +92,7 @@ fn embed_entities_uses_cache_on_second_call() {
     assert_eq!(storage::embeddings::count_embeddings(&conn).unwrap(), 0);
 
     let embeddings2 = embed_entities(&model, &cache, std::slice::from_ref(&entity));
-    store_embeddings(&mut conn, &embeddings2);
+    store_embeddings(&mut conn, &embeddings2, "mock-model");
     assert_eq!(cache.hits(), 1);
     assert_eq!(cache.misses(), 1);
     assert_eq!(storage::embeddings::count_embeddings(&conn).unwrap(), 1);
@@ -123,7 +123,7 @@ fn store_embeddings_replaces_existing() {
     let model = MockEmbeddingModel::new();
     let cache = EmbeddingCache::new();
     let embeddings = embed_entities(&model, &cache, &[entity]);
-    let stored = store_embeddings(&mut conn, &embeddings);
+    let stored = store_embeddings(&mut conn, &embeddings, "mock-model");
 
     assert_eq!(stored, 1);
     assert_eq!(storage::embeddings::count_embeddings(&conn).unwrap(), 1);

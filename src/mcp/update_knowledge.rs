@@ -199,6 +199,7 @@ pub fn update_knowledge_file(
                     pinned,
                     emb.clone(),
                 )],
+                embed_model.map(|m| m.model_id()).unwrap_or_default(),
             );
         }
         let payload = json!({"updated_fields": updated_fields});

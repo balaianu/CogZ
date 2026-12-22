@@ -155,6 +155,11 @@ impl OnnxEmbeddingModel {
         }
     }
 
+    /// Resolved model identity — the provenance stamp for stored vectors.
+    pub fn model_id(&self) -> &str {
+        &self.model_id
+    }
+
     /// Try to load the model and tokenizer.
     fn try_load(&self) -> EmbeddingResult<()> {
         // Check if model is loaded. If loaded but idle (TTL expired),

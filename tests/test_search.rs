@@ -503,7 +503,7 @@ fn search_with_mock_embedding_end_to_end() {
             .filter_map(|id| storage::crud::get_entity(&conn, id).ok())
             .collect();
         let embeddings = cogz::files::embed_sync::embed_entities(&model, &cache, &entities);
-        cogz::files::embed_sync::store_embeddings(&mut conn, &embeddings);
+        cogz::files::embed_sync::store_embeddings(&mut conn, &embeddings, "mock-model");
     }
 
     // Search

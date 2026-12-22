@@ -67,9 +67,16 @@ pub fn embed_entities(
 /// vector was computed from is skipped — a stale vector must never
 /// overwrite a fresh one. An empty expected hash means the caller
 /// cannot pin the content and the write is unconditional.
+///
+/// `model_id` is the identity of the model that produced this batch.
+/// Vectors are only comparable within one model's space, so the first
+/// store after a same-dimension model switch wipes the affected
+/// space's table: mixed-space similarity is silent corruption, while
+/// missing vectors are visible and re-embedded by the next embed run.
 pub fn store_embeddings(
     conn: &mut Connection,
     embeddings: &[(String, String, String, Vec<f32>)],
+    model_id: &str,
 ) -> usize {
     if embeddings.is_empty() {
         return 0;
@@ -82,6 +89,14 @@ pub fn store_embeddings(
             return 0;
         }
     };
+    let mut checked_spaces = std::collections::HashSet::new();
+    for (_, entity_type, _, _) in embeddings {
+        if let Some(space) = storage::embeddings::EmbeddingSpace::from_entity_type(entity_type)
+            && checked_spaces.insert(space)
+        {
+            ensure_space_provenance(&tx, space, model_id);
+        }
+    }
     for (entity_id, entity_type, expected_hash, embedding) in embeddings {
         if !expected_hash.is_empty() {
             let current: Option<Option<String>> = tx
@@ -125,4 +140,56 @@ pub fn store_embeddings(
         return 0;
     }
     stored
+}
+
+/// Record or enforce the producing model for one embedding space.
+/// On a model switch the space's vectors are foreign: wipe them and
+/// their rowid map entries so mixed-space similarity can never be
+/// computed, then stamp the new model. Wiped entities surface through
+/// `ids_missing_embeddings`, so the next embed run re-embeds them.
+fn ensure_space_provenance(
+    tx: &rusqlite::Transaction,
+    space: storage::embeddings::EmbeddingSpace,
+    model_id: &str,
+) {
+    let space_name = match space {
+        storage::embeddings::EmbeddingSpace::Code => "code",
+        storage::embeddings::EmbeddingSpace::Knowledge => "knowledge",
+    };
+    let recorded: Option<String> = tx
+        .query_row(
+            "SELECT model_id FROM embedding_provenance WHERE space = ?1",
+            params![space_name],
+            |r| r.get(0),
+        )
+        .ok();
+    match recorded {
+        None => {
+            if let Err(e) = tx.execute(
+                "INSERT INTO embedding_provenance (space, model_id) VALUES (?1, ?2)",
+                params![space_name, model_id],
+            ) {
+                tracing::warn!("failed to record embedding provenance: {}", e);
+            }
+        }
+        Some(existing) if existing == model_id => {}
+        Some(existing) => {
+            tracing::warn!(
+                "embedding model for {space_name} changed ({existing} -> {model_id});                  wiping foreign vectors — affected entities will re-embed"
+            );
+            if let Err(e) = tx.execute_batch(&format!(
+                "DELETE FROM {}; DELETE FROM vec_rowid WHERE space = '{}';",
+                space.table(),
+                space_name
+            )) {
+                tracing::warn!("failed to wipe foreign vectors: {}", e);
+            }
+            if let Err(e) = tx.execute(
+                "UPDATE embedding_provenance SET model_id = ?2 WHERE space = ?1",
+                params![space_name, model_id],
+            ) {
+                tracing::warn!("failed to update embedding provenance: {}", e);
+            }
+        }
+    }
 }

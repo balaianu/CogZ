@@ -151,7 +151,7 @@ fn embed_synced_entities(
 
     // Phase 3: store vectors under the lock.
     let mut conn = storage.conn();
-    store_embeddings(&mut conn, &embeddings)
+    store_embeddings(&mut conn, &embeddings, query_model.model_id())
 }
 
 /// Runs `post_index_pass` at most once per `POST_INDEX_DEBOUNCE_SECS`

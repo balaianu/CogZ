@@ -124,6 +124,7 @@ pub fn write_and_sync(
                     pinned,
                     emb.clone(),
                 )],
+                embed_model.map(|m| m.model_id()).unwrap_or_default(),
             );
         }
         check_duplicate(

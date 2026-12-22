@@ -11,7 +11,7 @@ use super::StorageError;
 use super::crud::EntityType;
 
 /// Which embedding table to operate on — determined by entity type.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EmbeddingSpace {
     Code,
     Knowledge,
