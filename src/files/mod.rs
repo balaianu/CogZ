@@ -5,6 +5,7 @@
 //! to the storage layer.
 
 pub(crate) mod atomic;
+pub(crate) mod duplicates;
 pub mod embed_sync;
 pub mod entities;
 pub mod events;

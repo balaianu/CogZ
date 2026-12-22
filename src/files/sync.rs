@@ -29,6 +29,7 @@ pub(crate) use sync_ops::{mark_deleted_as_stale, read_and_parse, sync_parsed_fil
 
 use crate::storage;
 
+use super::duplicates;
 use super::entities::{EntityFile, fm_value_to_json};
 
 /// Subdirectories of `.cogz/` that contain entity files.
@@ -317,6 +318,10 @@ fn sync_inner(storage: &storage::Storage, cogz_dir: &Path) -> SyncResult {
         }
     };
 
+    // Reconciled before any write so scan order never decides ownership.
+    let (dup_losers, dup_errors) = duplicates::reconcile_duplicate_ids(&parsed);
+    result.errors.extend(dup_errors);
+
     let mut seen_ids: HashMap<String, PathBuf> = HashMap::new();
     // Successfully parsed files — the reference pass needs skipped
     // files too, since an unchanged entity can reference one created
@@ -327,18 +332,9 @@ fn sync_inner(storage: &storage::Storage, cogz_dir: &Path) -> SyncResult {
     let mut created_ids: HashSet<String> = HashSet::new();
 
     for (file_path, ef, hash, rel_path) in &parsed {
-        // Two files claiming one id is undefined ownership — the
-        // first synced wins, the second is a reported error rather
-        // than a silent overwrite that flip-flops between syncs.
-        if let Some(first) = seen_ids.get(&ef.id) {
-            result.errors.push(SyncFailure {
-                file_path: file_path.clone(),
-                error: SyncError::DuplicateId {
-                    id: ef.id.clone(),
-                    first: first.clone(),
-                    second: file_path.clone(),
-                },
-            });
+        // Duplicate losers were determined before any write — the
+        // newer file owns the id regardless of scan order.
+        if dup_losers.contains(file_path) {
             continue;
         }
         match sync_parsed_file(&tx, ef, hash, rel_path) {
