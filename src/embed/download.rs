@@ -48,6 +48,20 @@ pub struct DownloadedModel {
 /// hf-hub snapshot directory so the loader can find files at a
 /// predictable flat path.
 pub fn download_model(model_id: &str, cache_dir: &Path) -> Result<DownloadedModel, DownloadError> {
+    // Registry membership is decided before a single byte moves:
+    // committed config can name an attacker-controlled HF repo, and
+    // refusing after the fetch means the victim's bandwidth and disk
+    // already paid for the inevitable integrity failure. Unpinned
+    // models remain available through the explicit machine-level
+    // opt-in — but that is the operator's own trust decision.
+    if super::registry::lookup(model_id).is_none() && !super::verify::unpinned_models_allowed() {
+        return Err(DownloadError::IntegrityFailure {
+            model_id: model_id.to_string(),
+            detail: "not in the integrity registry — set COGZ_ALLOW_UNPINNED_MODELS=1                      to trust unregistered models explicitly"
+                .to_string(),
+        });
+    }
+
     clean_broken_cache(cache_dir);
 
     // Resolve the actual HF source repo via the registry.
