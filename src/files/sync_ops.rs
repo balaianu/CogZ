@@ -75,7 +75,12 @@ pub(crate) fn sync_parsed_file(
             }
             let content_changed = existing.content != entity_file.body;
             let entity = build_entity(entity_file, hash, relative_path);
-            update_entity_preserving_status(conn, &existing, &entity)?;
+            if !update_entity_preserving_status(conn, &existing, &entity)? {
+                // A concurrent writer advanced the entity between our
+                // snapshot read and this write. Their state is at least
+                // as fresh as ours — the next sync re-converges.
+                return Ok(SyncAction::Skipped);
+            }
             if content_changed {
                 events::record_edit_event(conn, entity_file, &existing.content);
             }
@@ -111,11 +116,14 @@ fn retire_path_ghosts(
 /// transition, return an error — the caller must perform sanctioned
 /// status transitions before rewriting canonical frontmatter. This
 /// prevents silent divergence between the canonical file and DB.
+/// Returns `false` when the compare-and-set predicate rejected the
+/// write: the entity was concurrently advanced after `existing` was
+/// read, so writing would clobber newer state.
 pub(crate) fn update_entity_preserving_status(
     conn: &rusqlite::Connection,
     existing: &Entity,
     new_entity: &Entity,
-) -> Result<(), SyncError> {
+) -> Result<bool, SyncError> {
     if existing.status != new_entity.status
         && storage::status::transition_status(&existing.status, &new_entity.status).is_err()
     {
@@ -126,8 +134,15 @@ pub(crate) fn update_entity_preserving_status(
             },
         ));
     }
-    storage::crud::update_entity(conn, new_entity)?;
-    Ok(())
+    let written =
+        storage::crud::update_entity_if_hash(conn, new_entity, existing.content_hash.as_deref())?;
+    if !written {
+        tracing::warn!(
+            "sync: concurrent modification of {} — stale write skipped",
+            new_entity.id
+        );
+    }
+    Ok(written)
 }
 
 /// Build a storage Entity from an EntityFile.

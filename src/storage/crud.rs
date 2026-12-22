@@ -219,6 +219,28 @@ pub fn active_path_claimants(
 /// Update an entity's content, title, properties, status, content_hash,
 /// and updated_at. FTS5 trigger fires automatically on UPDATE.
 pub fn update_entity(conn: &Connection, entity: &Entity) -> Result<(), StorageError> {
+    update_entity_inner(conn, entity, None).map(|_| ())
+}
+
+/// Update an entity only when its current content hash still matches
+/// `expected` — compare-and-set against stale snapshots. A writer that
+/// read the entity before a concurrent writer advanced it must not
+/// clobber the newer state. `expected_hash` is the snapshot's hash;
+/// `NULL` hashes match only `NULL` (SQLite `IS` semantics).
+/// Returns `false` when the predicate rejected the write.
+pub fn update_entity_if_hash(
+    conn: &Connection,
+    entity: &Entity,
+    expected_hash: Option<&str>,
+) -> Result<bool, StorageError> {
+    update_entity_inner(conn, entity, Some(expected_hash))
+}
+
+fn update_entity_inner(
+    conn: &Connection,
+    entity: &Entity,
+    expected_hash: Option<Option<&str>>,
+) -> Result<bool, StorageError> {
     // Same derivation rule as insert: flag on → recompute from the new
     // title; flag off → '' (the column is not maintained when disabled).
     let search_terms = entity
@@ -227,27 +249,51 @@ pub fn update_entity(conn: &Connection, entity: &Entity) -> Result<(), StorageEr
         .filter(|_| crate::storage::search_terms::enabled_for(conn))
         .map(crate::storage::search_terms::derive_search_terms)
         .unwrap_or_default();
-    let affected = conn.execute(
-        r#"UPDATE entities SET
-           title = ?2, content = ?3, properties = ?4, file_path = ?5,
-           status = ?6, content_hash = ?7, updated_at = ?8, search_terms = ?9
-           WHERE id = ?1"#,
-        params![
-            entity.id,
-            entity.title,
-            entity.content,
-            entity.properties.to_string(),
-            entity.file_path,
-            entity.status,
-            entity.content_hash,
-            crate::timestamps::normalize_rfc3339(&entity.updated_at),
-            search_terms,
-        ],
-    )?;
+    let normalized_updated = crate::timestamps::normalize_rfc3339(&entity.updated_at);
+    let affected = match expected_hash {
+        Some(expected) => conn.execute(
+            r#"UPDATE entities SET
+               title = ?2, content = ?3, properties = ?4, file_path = ?5,
+               status = ?6, content_hash = ?7, updated_at = ?8, search_terms = ?9
+               WHERE id = ?1 AND content_hash IS ?10"#,
+            params![
+                entity.id,
+                entity.title,
+                entity.content,
+                entity.properties.to_string(),
+                entity.file_path,
+                entity.status,
+                entity.content_hash,
+                normalized_updated,
+                search_terms,
+                expected,
+            ],
+        )?,
+        None => conn.execute(
+            r#"UPDATE entities SET
+               title = ?2, content = ?3, properties = ?4, file_path = ?5,
+               status = ?6, content_hash = ?7, updated_at = ?8, search_terms = ?9
+               WHERE id = ?1"#,
+            params![
+                entity.id,
+                entity.title,
+                entity.content,
+                entity.properties.to_string(),
+                entity.file_path,
+                entity.status,
+                entity.content_hash,
+                normalized_updated,
+                search_terms,
+            ],
+        )?,
+    };
     if affected == 0 {
+        if expected_hash.is_some() {
+            return Ok(false);
+        }
         return Err(StorageError::EntityNotFound(entity.id.clone()));
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Update only the status field (frontmatter-only change). Validates
