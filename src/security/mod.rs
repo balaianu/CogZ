@@ -5,7 +5,9 @@
 //! and rejects if a secret pattern is found.
 
 pub mod containment;
+pub mod injection;
 pub mod scan;
 
 pub use containment::ensure_writeable_leaf;
+pub use injection::{InjectionHit, scan_rule_content};
 pub use scan::{ScanResult, redact_secrets, scan_content};

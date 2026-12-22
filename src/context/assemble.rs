@@ -172,6 +172,35 @@ pub fn assemble_context(
         // content (e.g. a rule surfaced by both orientation and search).
         let mut all = tier0;
         all.append(&mut sections);
+
+        // Injection-time scan: committed rules are adversarial input —
+        // they arrive by clone, never pass the write-time scanner, and
+        // land in the highest-authority position of agent context.
+        // Sections carrying exploitation shapes (URLs, pipe-to-shell,
+        // credential shapes) drop out here; `cogz doctor` surfaces
+        // them so false positives can be found and rewritten.
+        all.retain(|s| {
+            if s.source != "rule" {
+                return true;
+            }
+            let hits = crate::security::scan_rule_content(&s.content);
+            if hits.is_empty() {
+                return true;
+            }
+            let kinds: Vec<&str> = hits.iter().map(|h| h.kind).collect();
+            tracing::warn!(
+                rule = %s.title,
+                shapes = ?kinds,
+                "dropping rule section with injection shapes"
+            );
+            dropped.push(format!(
+                "rule:{} (injection shape: {})",
+                s.title,
+                kinds.join(",")
+            ));
+            false
+        });
+
         sort_by_priority(&mut all, params.mode);
         // A file excerpt subsumes its functions' opening lines — dedup
         // before budgeting so overlap can't spend the budget twice. Runs

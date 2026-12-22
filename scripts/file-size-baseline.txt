@@ -1,7 +1,7 @@
 503 src/config/settings.rs
 490 src/consolidate/merge_tests.rs
 538 src/context/compress.rs
-640 src/doctor/checks.rs
+612 src/doctor/checks.rs
 402 src/embed/onnx.rs
 426 src/files/sync.rs
 949 src/hooks/lifecycle.rs

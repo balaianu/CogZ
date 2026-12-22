@@ -482,48 +482,20 @@ fn check_category_typos(conn: &Connection, report: &mut DoctorReport) {
     }
 }
 
-/// Interpreters a `|`-pipe could feed; hitting one of these after a
-/// pipe is the classic "download and execute" injection shape.
-const PIPE_SHELLS: &[&str] = &[
-    "sh",
-    "bash",
-    "zsh",
-    "dash",
-    "fish",
-    "ksh",
-    "csh",
-    "pwsh",
-    "powershell",
-    "python",
-    "python3",
-    "perl",
-    "ruby",
-    "node",
-];
-
 /// Markers in rule content that warrant human review: URLs (remote
 /// fetch) and pipes into a shell/interpreter (execute).
 fn suspicious_rule_markers(content: &str) -> Vec<&'static str> {
-    let mut hits: Vec<&'static str> = Vec::new();
-    if content.contains("http://") || content.contains("https://") {
-        hits.push("URL");
-    }
-    let bytes = content.as_bytes();
-    for (i, _) in content.match_indices('|') {
-        let before_ok = i == 0 || bytes[i - 1] != b'|';
-        let rest = content[i + 1..].trim_start();
-        if before_ok
-            && !rest.starts_with('|')
-            && PIPE_SHELLS.iter().any(|sh| {
-                rest.starts_with(sh)
-                    && !rest[sh.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '_')
-            })
-        {
-            hits.push("pipe-to-shell");
-            break;
-        }
-    }
-    hits
+    // Delegates to the shared injection scanner — one detection
+    // implementation for both the doctor lint and the injection-time
+    // drop in context assembly. `credential` rides along as a marker:
+    // committed rules never passed the write-time scanner.
+    crate::security::scan_rule_content(content)
+        .iter()
+        .map(|h| match h.kind {
+            "url" => "URL",
+            other => other,
+        })
+        .collect()
 }
 
 /// Lint active rules for command-shaped or remote-fetch content.
