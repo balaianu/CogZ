@@ -36,40 +36,49 @@ pub fn sync_code_edges_incremental(
             storage::query::get_entities_by_type(&conn, entity_type, None, 100_000)
         {
             for entity in entities {
-                // File entities: the title is just the filename (e.g.
-                // "main.rs"), but raw import edges use the full relative
-                // path (e.g. "src/main.rs") as source_name. Insert the
-                // file_path column as a key so import edges can resolve,
-                // matching build_name_map's use of file_path_str.
-                if entity.r#type == "file"
-                    && let Some(ref fp) = entity.file_path
-                {
-                    name_to_uuid
-                        .entry(fp.clone())
-                        .or_default()
-                        .push(entity.id.clone());
+                // Keys must match build_name_map exactly: the qualified
+                // name, not the bare title. Methods are stored with an
+                // unqualified title (`open`) while their qualified name
+                // (`Point::open`) lives in properties — and qualified
+                // names are what raw edge sources carry. Keying by title
+                // here resolves nothing for method bodies, so every
+                // incremental reindex silently dropped their call edges.
+                let key = if entity.r#type == "file" {
+                    entity.file_path.clone()
+                } else {
+                    entity
+                        .properties
+                        .get("qualified_name")
+                        .and_then(|v| v.as_str())
+                        .or_else(|| {
+                            entity
+                                .properties
+                                .get("module_path")
+                                .and_then(|v| v.as_str())
+                        })
+                        .map(str::to_string)
+                        .or_else(|| entity.title.clone())
+                };
+                let Some(key) = key else { continue };
+                name_to_uuid
+                    .entry(key.clone())
+                    .or_default()
+                    .push(entity.id.clone());
+                // Use a set to avoid double-counting when the qualified
+                // name has no separator (both rsplit("::") and
+                // rsplit('.') return the whole string).
+                let mut simples = std::collections::HashSet::new();
+                if let Some(simple) = key.rsplit("::").next() {
+                    simples.insert(simple.to_string());
                 }
-                if let Some(ref title) = entity.title {
-                    name_to_uuid
-                        .entry(title.clone())
+                if let Some(simple) = key.rsplit('.').next() {
+                    simples.insert(simple.to_string());
+                }
+                for simple in simples {
+                    simple_name_candidates
+                        .entry(simple)
                         .or_default()
                         .push(entity.id.clone());
-                    // Use a set to avoid double-counting when the title
-                    // has no separator (both rsplit("::") and rsplit('.')
-                    // return the whole string).
-                    let mut simples = std::collections::HashSet::new();
-                    if let Some(simple) = title.rsplit("::").next() {
-                        simples.insert(simple.to_string());
-                    }
-                    if let Some(simple) = title.rsplit('.').next() {
-                        simples.insert(simple.to_string());
-                    }
-                    for simple in simples {
-                        simple_name_candidates
-                            .entry(simple)
-                            .or_default()
-                            .push(entity.id.clone());
-                    }
                 }
             }
         }

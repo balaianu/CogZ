@@ -6,6 +6,9 @@
 
 mod incremental;
 #[cfg(test)]
+#[path = "incremental_tests.rs"]
+mod incremental_tests;
+#[cfg(test)]
 mod tests;
 
 use std::collections::HashMap;

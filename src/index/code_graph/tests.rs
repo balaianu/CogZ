@@ -1,10 +1,10 @@
 use super::*;
-use crate::index::sync::{sync_code_entities, sync_code_entities_incremental};
+use crate::index::sync::sync_code_entities;
 use crate::index::tree_sitter::{Language, extract_all};
 use crate::storage::Storage;
 
 /// Helper: parse source files and sync entities + edges to DB.
-fn index_files(storage: &Storage, files: &[(std::path::PathBuf, String, Language)]) {
+pub(super) fn index_files(storage: &Storage, files: &[(std::path::PathBuf, String, Language)]) {
     let mut entities_by_file = Vec::new();
     let mut raw_edges_by_file = Vec::new();
     for (path, source, lang) in files {
@@ -77,6 +77,35 @@ def compute():
     assert!(
         calls_count >= 1,
         "expected at least 1 calls edge, got {calls_count}"
+    );
+}
+
+#[test]
+fn python_method_calls_edge_created() {
+    // Methods nest inside the class block in the Python grammar, so a
+    // direct-children traversal finds none of them — this path was
+    // dead until the traversal recursed into the block.
+    let storage = Storage::open_memory().unwrap();
+    let code = "class Point:\n    def open(self):\n        helper()\n\ndef helper():\n    pass\n";
+    let files = vec![(
+        std::path::PathBuf::from("model.py"),
+        code.to_string(),
+        Language::Python,
+    )];
+
+    index_files(&storage, &files);
+
+    let conn = storage.conn();
+    let calls_count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM edges WHERE edge_type = 'calls'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(
+        calls_count >= 1,
+        "expected at least 1 method calls edge, got {calls_count}"
     );
 }
 
@@ -312,73 +341,4 @@ impl Point {
         )
         .unwrap();
     assert_eq!(non_file_sources, 0, "contains edges must come from files");
-}
-
-#[test]
-fn incremental_reindex_preserves_import_edges() {
-    let storage = Storage::open_memory().unwrap();
-
-    let utils_code = "pub fn helper() {}\n";
-    let main_code = "use utils::helper;\nfn main() { helper(); }\n";
-
-    let files = vec![
-        (
-            std::path::PathBuf::from("src/utils.rs"),
-            utils_code.to_string(),
-            Language::Rust,
-        ),
-        (
-            std::path::PathBuf::from("src/main.rs"),
-            main_code.to_string(),
-            Language::Rust,
-        ),
-    ];
-
-    index_files(&storage, &files);
-
-    let imports_after_full: i64 = {
-        let conn = storage.conn();
-        conn.query_row(
-            "SELECT COUNT(*) FROM edges WHERE edge_type = 'imports'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap()
-    };
-    assert!(
-        imports_after_full >= 1,
-        "expected at least 1 imports edge after full index, got {imports_after_full}"
-    );
-
-    // Incremental reindex: re-parse main.rs only (the importing file).
-    let changed = vec![(
-        std::path::PathBuf::from("src/main.rs"),
-        main_code.to_string(),
-        Language::Rust,
-    )];
-
-    let mut entities_by_file = Vec::new();
-    let mut raw_edges_by_file = Vec::new();
-    for (path, source, lang) in &changed {
-        let (entities, raw_edges) = extract_all(path, source, *lang);
-        let path_str = crate::index::path_to_string(path);
-        entities_by_file.push((path_str.clone(), entities));
-        raw_edges_by_file.push((path_str, raw_edges));
-    }
-    sync_code_entities_incremental(&storage, &entities_by_file);
-    sync_code_edges_incremental(&storage, &entities_by_file, &raw_edges_by_file);
-
-    let imports_after_incremental: i64 = {
-        let conn = storage.conn();
-        conn.query_row(
-            "SELECT COUNT(*) FROM edges WHERE edge_type = 'imports'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap()
-    };
-    assert!(
-        imports_after_incremental >= 1,
-        "import edges should survive incremental reindex, got {imports_after_incremental}"
-    );
 }

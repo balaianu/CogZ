@@ -178,17 +178,30 @@ pub(super) fn extract_python_raw_edges(
                         }
                     }
                 }
-                // calls from methods inside class
+                // calls from methods inside class. Methods nest in the
+                // class `block` rather than sitting directly under the
+                // class_definition — iterating only direct children
+                // finds none of them.
                 let mut class_cursor = node.walk();
                 for child in node.named_children(&mut class_cursor) {
-                    if child.kind() == "function_definition" {
-                        let method_name = child
+                    let methods: Vec<Node> = match child.kind() {
+                        "block" => {
+                            let mut bc = child.walk();
+                            child.named_children(&mut bc).collect()
+                        }
+                        _ => vec![child],
+                    };
+                    for method in methods {
+                        if method.kind() != "function_definition" {
+                            continue;
+                        }
+                        let method_name = method
                             .child_by_field_name("name")
                             .and_then(|n| node_text(&n, source))
                             .unwrap_or_default();
                         if !method_name.is_empty() {
                             let qualified = format!("{class_name}::{method_name}");
-                            collect_python_calls(&child, source, "function", &qualified, edges);
+                            collect_python_calls(&method, source, "function", &qualified, edges);
                         }
                     }
                 }

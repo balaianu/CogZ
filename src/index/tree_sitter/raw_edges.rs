@@ -55,17 +55,30 @@ pub(super) fn extract_rust_raw_edges(
                         edge_type: "extends",
                     });
                 }
-                // calls from methods inside impl
+                // calls from methods inside impl. Methods nest in a
+                // `declaration_list` child rather than sitting directly
+                // under the impl — iterating only direct children finds
+                // none of them.
                 let mut impl_cursor = node.walk();
                 for child in node.named_children(&mut impl_cursor) {
-                    if child.kind() == "function_item" {
-                        let method_name = child
+                    let methods: Vec<Node> = match child.kind() {
+                        "declaration_list" => {
+                            let mut dc = child.walk();
+                            child.named_children(&mut dc).collect()
+                        }
+                        _ => vec![child],
+                    };
+                    for method in methods {
+                        if method.kind() != "function_item" {
+                            continue;
+                        }
+                        let method_name = method
                             .child_by_field_name("name")
                             .and_then(|n| node_text(&n, source))
                             .unwrap_or_default();
                         if !method_name.is_empty() {
                             let qualified = format!("{type_name}::{method_name}");
-                            collect_rust_calls(&child, source, "function", &qualified, edges);
+                            collect_rust_calls(&method, source, "function", &qualified, edges);
                         }
                     }
                 }
