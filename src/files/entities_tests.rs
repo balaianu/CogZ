@@ -131,3 +131,70 @@ fn failed_write_leaves_original_file_intact() {
 
     std::fs::set_permissions(&entity_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
+
+#[test]
+fn write_refuses_symlinked_entity_directories() {
+    // A hostile clone can commit `.cogz/knowledge` as a symlink to an
+    // outside directory. Writes through it plant attacker-influenced
+    // files outside the repo while the sync layer — correctly —
+    // refuses to sync them back. The write itself must fail closed.
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    let victim = dir.path().join("victim");
+    std::fs::create_dir_all(&victim).unwrap();
+    std::fs::create_dir_all(repo.join(".cogz")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&victim, repo.join(".cogz/knowledge")).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(&victim, repo.join(".cogz/knowledge")).unwrap();
+
+    let mut ef = EntityFile::new("Test Title", FileEntityType::Knowledge, "body");
+    ef.frontmatter
+        .insert("category", FmValue::String("cat".to_string()));
+    let path = ef.file_path(&repo.join(".cogz"));
+    let result = write_entity_file(&path, &ef);
+
+    assert!(result.is_err(), "write through symlinked dir must fail");
+    assert!(
+        std::fs::read_dir(&victim).unwrap().next().is_none(),
+        "nothing may land in the victim directory"
+    );
+}
+
+#[test]
+fn write_refuses_symlinked_category_directory() {
+    // Same escape one level deeper: `.cogz/knowledge` is real but the
+    // category directory inside it is the symlink.
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    let victim = dir.path().join("victim");
+    std::fs::create_dir_all(&victim).unwrap();
+    std::fs::create_dir_all(repo.join(".cogz/knowledge")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&victim, repo.join(".cogz/knowledge/cat")).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(&victim, repo.join(".cogz/knowledge/cat")).unwrap();
+
+    let mut ef = EntityFile::new("Test Title", FileEntityType::Knowledge, "body");
+    ef.frontmatter
+        .insert("category", FmValue::String("cat".to_string()));
+    let path = ef.file_path(&repo.join(".cogz"));
+    let result = write_entity_file(&path, &ef);
+
+    assert!(result.is_err());
+    assert!(std::fs::read_dir(&victim).unwrap().next().is_none());
+}
+
+#[test]
+fn write_inside_real_cogz_dirs_is_unaffected() {
+    let dir = tempfile::tempdir().unwrap();
+    let cogz = dir.path().join(".cogz");
+    std::fs::create_dir_all(&cogz).unwrap();
+
+    let mut ef = EntityFile::new("Test Title", FileEntityType::Knowledge, "body");
+    ef.frontmatter
+        .insert("category", FmValue::String("cat".to_string()));
+    let path = ef.file_path(&cogz);
+    write_entity_file(&path, &ef).unwrap();
+    assert!(path.exists());
+}
