@@ -170,6 +170,14 @@ A model ID that is not in the registry is **unpinned** — cogz cannot verify it
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `allow` | array of strings | `[]` | Glob patterns for files to index despite being gitignored. Patterns are relative to repo root (`*`, `**`, `?`, `[abc]`). |
+
+> **Trust gate:** because `allow` overrides gitignore, a committed
+> config is effectively a remote-controlled instruction to index the
+> files gitignore exists to keep out (`.env`, key material). Committed
+> `allow` patterns are **ignored unless the machine owner opts in**
+> with `trust.committed_index_allow = true` in the machine-local
+> config (see below). `deny` needs no gate — it only removes files
+> from scope.
 | `deny` | array of strings | `[]` | Glob patterns for files to exclude from indexing even if not gitignored. Use cases: vendored code, generated files. Allow takes precedence over deny. |
 | `max_file_bytes` | u64 | `1048576` | Maximum source file size in bytes. Larger files are skipped before reading (size checked via metadata, never loaded) and recorded as permanent skips — they do not pin the incremental baseline. |
 | `split_identifiers` | bool | `false` | Split camelCase/PascalCase identifiers in entity titles into subtokens indexed as a third FTS column (`search_terms`), so "auth" matches `verifyAuthToken`. Recorded per database: run `cogz index` after changing it to rewrite the terms of every existing entity (writes from hooks and MCP follow the setting the database last indexed with). |
@@ -219,3 +227,22 @@ Config is validated at startup. The following are checked:
 Token counts use the chars/4 heuristic, which underestimates for dense code and CJK text (up to ~2.6x in real tokens). Treat budgets as approximate ceilings and leave headroom rather than sizing to the exact context window.
 
 Invalid config exits with an error message before any DB or file operations occur.
+
+## Machine-local config
+
+`$XDG_CONFIG_HOME/cogz/config.toml` (default `~/.config/cogz/config.toml`)
+holds trust decisions that belong to the machine owner, never to a
+committed repo. The file is optional; absent or unparseable means
+untrusted (fail closed).
+
+```toml
+[trust]
+# Honor [index].allow from committed repo configs. Default false —
+# committed allow patterns are ignored with a warning until you opt in.
+committed_index_allow = false
+
+# Absolute paths the MCP server may operate on. Empty means unscoped
+# (legacy behavior): any repo path the host passes is opened. Set this
+# to confine the MCP server to your own working trees.
+trusted_roots = []
+```

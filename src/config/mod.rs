@@ -1,10 +1,12 @@
 //! Config loading, validation, and default generation.
 
 mod calibration;
+mod local;
 mod settings;
 mod validate;
 
 pub use calibration::{CalibrationConfig, ChannelCalibration};
+pub use local::LocalConfig;
 pub use settings::{
     Config, ConsolidationConfig, ContextConfig, EmbeddingConfig, IndexConfig, ProjectConfig,
     RetentionConfig, SearchConfig, StorageConfig,
@@ -54,9 +56,17 @@ pub enum ConfigError {
 /// run first. The caller decides whether that's fatal or a prompt to
 /// initialize.
 pub fn load(path: &Path) -> Result<Config, ConfigError> {
+    load_with_local(path, &local::LocalConfig::load_machine())
+}
+
+/// Load with an explicit machine-local trust configuration — the
+/// trust decision is injected so tests don't depend on the real
+/// machine state.
+pub fn load_with_local(path: &Path, local: &local::LocalConfig) -> Result<Config, ConfigError> {
     let contents = std::fs::read_to_string(path)?;
-    let config: Config = toml::from_str(&contents)?;
+    let mut config: Config = toml::from_str(&contents)?;
     config.validate()?;
+    apply_trust_gate(&mut config, local);
 
     // Unknown keys are silently ignored by serde — warn so typos and
     // stale keys surface instead of looking applied.
@@ -71,6 +81,23 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
         }
     }
     Ok(config)
+}
+
+/// Committed `[index].allow` is a remote-controlled indexing
+/// instruction: it overrides gitignore, so a cloned repo can order
+/// the machine to index exactly the files gitignore exists to keep
+/// out. Honored only when the machine owner opts in through the
+/// machine-local config — otherwise stripped with a warning. `deny`
+/// needs no gate: it only ever removes files from scope.
+fn apply_trust_gate(config: &mut Config, local: &local::LocalConfig) {
+    if !config.index.allow.is_empty() && !local.trust.committed_index_allow {
+        tracing::warn!(
+            "ignoring {} committed [index].allow pattern(s) — machine-local trust not granted \
+             (set `trust.committed_index_allow = true` in ~/.config/cogz/config.toml to opt in)",
+            config.index.allow.len()
+        );
+        config.index.allow.clear();
+    }
 }
 
 /// Keys present in `raw` but absent from `canon` (the deserialized
@@ -307,5 +334,59 @@ mod tests {
         let path = dir.path().join("config.toml");
         std::fs::write(&path, contents).unwrap();
         assert!(load(&path).is_ok());
+    }
+
+    /// The trust gate: a committed config can order the machine to
+    /// index gitignored files — `.env`, key material — through
+    /// `[index].allow`. Unless the machine owner opts in locally, the
+    /// patterns must not survive config loading. Teeth: pre-fix, allow
+    /// passed through unconditionally.
+    #[test]
+    fn committed_allow_stripped_without_local_trust() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut contents = default_toml("trust-test");
+        contents = contents.replace("allow = []", "allow = [\"**/.env\", \"**/*.pem\"]");
+        assert!(
+            contents.contains("**/.env"),
+            "index table must be present in default toml"
+        );
+        std::fs::write(&path, contents).unwrap();
+
+        let config = load_with_local(&path, &crate::config::LocalConfig::default()).unwrap();
+        assert!(
+            config.index.allow.is_empty(),
+            "untrusted committed allow must be stripped, got {:?}",
+            config.index.allow
+        );
+    }
+
+    #[test]
+    fn committed_allow_honored_with_local_trust() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut contents = default_toml("trust-test");
+        contents = contents.replace("allow = []", "allow = [\"fixtures/**\"]");
+        std::fs::write(&path, contents).unwrap();
+
+        let local: crate::config::LocalConfig =
+            toml::from_str("[trust]\ncommitted_index_allow = true\n").unwrap();
+        let config = load_with_local(&path, &local).unwrap();
+        assert_eq!(config.index.allow, vec!["fixtures/**".to_string()]);
+    }
+
+    /// Deny is the safe direction — it only removes files from scope —
+    /// so it passes through untrusted. Locking the asymmetry: the gate
+    /// must never grow to strip defensive config.
+    #[test]
+    fn committed_deny_passes_untrusted() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut contents = default_toml("trust-test");
+        contents = contents.replace("deny = []", "deny = [\"vendor/**\"]");
+        std::fs::write(&path, contents).unwrap();
+
+        let config = load_with_local(&path, &crate::config::LocalConfig::default()).unwrap();
+        assert_eq!(config.index.deny, vec!["vendor/**".to_string()]);
     }
 }
