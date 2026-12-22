@@ -137,7 +137,7 @@ pub fn resolve_edges(
             // receiver-method calls (self.close, obj.method) in every
             // language — rsplit(char-closure).next() yields the
             // trailing segment after whichever came last.
-            let simple = raw.target_name.rsplit(|c| c == ':' || c == '.').next()?;
+            let simple = raw.target_name.rsplit([':', '.']).next()?;
             if simple.is_empty() {
                 return None;
             }
