@@ -7,6 +7,8 @@
 
 use std::fmt::Write;
 
+use super::yaml_escape;
+
 use thiserror::Error;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -224,7 +226,7 @@ fn parse_value(s: &str) -> Result<FmValue, FrontmatterError> {
         let inner = &s[1..s.len() - 1];
         // Unescape backslash sequences: \\ → \, \" → "
         // (matching the serializer's escape_string).
-        let unescaped = unescape_string(inner);
+        let unescaped = yaml_escape::unescape_string(inner);
         return Ok(FmValue::String(unescaped));
     }
 
@@ -293,7 +295,7 @@ fn parse_inline_array(inner: &str) -> Vec<String> {
             if (trimmed.starts_with('"') && trimmed.ends_with('"') && trimmed.len() >= 2)
                 || (trimmed.starts_with('\'') && trimmed.ends_with('\'') && trimmed.len() >= 2)
             {
-                unescape_string(&trimmed[1..trimmed.len() - 1])
+                yaml_escape::unescape_string(&trimmed[1..trimmed.len() - 1])
             } else {
                 trimmed.to_string()
             }
@@ -308,7 +310,7 @@ pub fn serialize(fm: &Frontmatter) -> String {
         match value {
             FmValue::String(s) => {
                 if needs_quotes(s) {
-                    let _ = writeln!(out, "{}: \"{}\"", key, escape_string(s));
+                    let _ = writeln!(out, "{}: \"{}\"", key, yaml_escape::escape_string(s));
                 } else {
                     let _ = writeln!(out, "{}: {}", key, s);
                 }
@@ -330,7 +332,7 @@ pub fn serialize(fm: &Frontmatter) -> String {
                 } else {
                     let items: Vec<String> = arr
                         .iter()
-                        .map(|s| format!("\"{}\"", escape_string(s)))
+                        .map(|s| format!("\"{}\"", yaml_escape::escape_string(s)))
                         .collect();
                     let _ = writeln!(out, "{}: [{}]", key, items.join(", "));
                 }
@@ -370,47 +372,15 @@ fn needs_quotes(s: &str) -> bool {
         // a raw \n would split the entry into two lines on serialize,
         // and a trailing \r/\t is stripped by the parser's trim.
         || s.chars().any(|c| c.is_control())
-        || s == "true"
-        || s == "false"
-        || s == "null"
-        || s == "~"
+        // YAML 1.1 boolean/null words — real parsers (PyYAML, ruamel)
+        // read these unquoted as booleans or null, corrupting the
+        // canonical value for any tool but our own parser.
+        || matches!(
+            s.to_ascii_lowercase().as_str(),
+            "true" | "false" | "yes" | "no" | "on" | "off" | "y" | "n" | "null" | "~"
+        )
         || s.parse::<f64>().is_ok()
         || s.parse::<i64>().is_ok()
-}
-
-/// Escape backslashes, double quotes, and the control characters
-/// YAML double-quoted style supports (\n, \r, \t). `\\` must be
-/// replaced first so the emitted `\n` sequences aren't re-escaped.
-fn escape_string(s: &str) -> String {
-    s.replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r")
-        .replace('\t', "\\t")
-}
-
-/// Unescape backslash sequences in a parsed quoted string.
-/// Reverses `escape_string` so round-tripping is stable.
-fn unescape_string(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut chars = s.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\\'
-            && let Some(&next) = chars.peek()
-            && matches!(next, '\\' | '"' | 'n' | 'r' | 't')
-        {
-            chars.next();
-            out.push(match next {
-                'n' => '\n',
-                'r' => '\r',
-                't' => '\t',
-                other => other,
-            });
-            continue;
-        }
-        out.push(c);
-    }
-    out
 }
 
 #[cfg(test)]

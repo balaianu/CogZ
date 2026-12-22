@@ -41,3 +41,53 @@ fn whole_float_serializes_with_decimal_point() {
         other => panic!("expected Float, got {other:?}"),
     }
 }
+
+/// A value containing control chars beyond \n\r\t must not be emitted
+/// raw: YAML forbids them even inside double-quoted scalars, so real
+/// parsers (PyYAML, ruamel) reject the file — the canonical format
+/// becomes unreadable to anything but our own parser. Teeth: before
+/// the fix the raw byte was emitted inside the quotes.
+#[test]
+fn control_chars_are_hex_escaped_and_roundtrip() {
+    let mut fm = Frontmatter::new();
+    let nasty = "vertical\u{b}tab\u{c}feed\u{1f}unit\u{7f}del";
+    fm.insert("title", FmValue::String(nasty.to_string()));
+    let s = serialize(&fm);
+    assert!(
+        !s.chars().any(|c| c.is_control() && c != '\n'),
+        "raw control char leaked into serialized output: {s:?}"
+    );
+    assert!(s.contains("\\x0b"), "expected hex escape: {s:?}");
+
+    let fm2 = parse(&s).expect("serialized output must reparse");
+    assert_eq!(
+        fm2.get("title"),
+        Some(&FmValue::String(nasty.to_string())),
+        "control chars must round-trip byte-exact"
+    );
+}
+
+/// YAML 1.1 boolean words read back as booleans in real parsers when
+/// emitted unquoted — `status: yes` becomes True in PyYAML, not the
+/// string "yes". Teeth: needs_quotes previously covered only
+/// true/false/null/~.
+#[test]
+fn yaml_boolean_words_are_always_quoted() {
+    for word in [
+        "yes", "no", "on", "off", "Yes", "NO", "On", "oFF", "TRUE", "False", "y", "n",
+    ] {
+        let mut fm = Frontmatter::new();
+        fm.insert("v", FmValue::String(word.to_string()));
+        let s = serialize(&fm);
+        assert!(
+            s.contains(&format!("\"{word}\"")),
+            "{word} must be quoted in output: {s:?}"
+        );
+        let fm2 = parse(&s).expect("reparse");
+        assert_eq!(
+            fm2.get("v"),
+            Some(&FmValue::String(word.to_string())),
+            "{word} must round-trip as a string"
+        );
+    }
+}
