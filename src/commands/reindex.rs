@@ -8,6 +8,14 @@ use crate::commands::{embed_targets, load_config, models, sync_cochange_report};
 
 pub fn run_reindex(repo: &Path) -> anyhow::Result<()> {
     let (config, db_path) = load_config(repo)?;
+    let _fg_guard =
+        cogz::bg_lock::try_acquire_foreground(&repo.join(".cogz")).ok_or_else(|| {
+            anyhow::anyhow!(
+                "another foreground {} is active on this repo — concurrent indexing races \
+             entity writes; wait for it to finish",
+                "index"
+            )
+        })?;
     let cogz_dir = repo.join(".cogz");
 
     if !db_path.exists() {
@@ -101,6 +109,14 @@ pub fn run_reindex(repo: &Path) -> anyhow::Result<()> {
 
 pub fn run_index(repo: &Path, no_download: bool) -> anyhow::Result<()> {
     let (config, db_path) = load_config(repo)?;
+    let _fg_guard =
+        cogz::bg_lock::try_acquire_foreground(&repo.join(".cogz")).ok_or_else(|| {
+            anyhow::anyhow!(
+                "another foreground {} is active on this repo — concurrent indexing races \
+             entity writes; wait for it to finish",
+                "index"
+            )
+        })?;
     // --no-download must also cover the ORT binary fetch inside model
     // loading — not just the HuggingFace model downloads below.
     cogz::embed::set_ort_download_allowed(config.embedding.auto_download && !no_download);

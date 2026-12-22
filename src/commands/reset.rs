@@ -30,6 +30,12 @@ pub fn run_reset(repo: &Path, purge: bool, confirm: bool) -> anyhow::Result<()> 
     // Refuse to run under an active background worker, then take the
     // canonical write lock — deleting the DB under either is the
     // corruption window this guards.
+    let _fg_guard = cogz::bg_lock::try_acquire_foreground(&cogz_dir).ok_or_else(|| {
+        anyhow::anyhow!(
+            "a foreground index is active on this repo — deleting the database now \
+             would silently discard all of its work; wait for it to finish"
+        )
+    })?;
     let _bg_guard = cogz::bg_lock::try_acquire(&cogz_dir).ok_or_else(|| {
         anyhow::anyhow!(
             "a background worker is active on this repo — wait for it to finish or check {}",

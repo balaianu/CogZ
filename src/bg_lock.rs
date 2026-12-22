@@ -13,8 +13,20 @@ use std::path::Path;
 /// open lock file — the flock lives as long as the `File` — or `None`
 /// when another worker holds the lock or `.cogz/` is missing.
 pub fn try_acquire(cogz_dir: &Path) -> Option<File> {
+    try_acquire_leaf(cogz_dir, ".bg.lock")
+}
+
+/// Try to take the foreground-index lock for this repo. Foreground
+/// `cogz index`/`reindex` hold `.fg.lock` for their whole duration so
+/// `cogz reset` can refuse to delete the database out from under them —
+/// the same protection background workers already had via `.bg.lock`.
+pub fn try_acquire_foreground(cogz_dir: &Path) -> Option<File> {
+    try_acquire_leaf(cogz_dir, ".fg.lock")
+}
+
+fn try_acquire_leaf(cogz_dir: &Path, leaf: &str) -> Option<File> {
     use fs2::FileExt;
-    let lock_path = cogz_dir.join(".bg.lock");
+    let lock_path = cogz_dir.join(leaf);
     // The leaf must be a plain file: `.cogz` is partially committed,
     // so a clone can carry `.bg.lock` as a symlink, and opening it
     // for writing would truncate the target — the lock file's

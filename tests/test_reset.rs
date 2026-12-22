@@ -100,3 +100,37 @@ fn reset_refuses_while_background_worker_holds_lock() {
         "refused reset leaves db intact"
     );
 }
+
+#[test]
+fn reset_refuses_while_foreground_index_holds_lock() {
+    let repo = init_repo();
+    let cogz = repo.path().join(".cogz");
+
+    let _guard =
+        cogz::bg_lock::try_acquire_foreground(&cogz).expect("test acquires the foreground lock");
+    let out = run(repo.path(), &["reset"]);
+    assert!(
+        !out.status.success(),
+        "reset must refuse while a foreground index holds .fg.lock"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("foreground index"), "{stderr}");
+    assert!(
+        cogz.join("cogz.db").exists(),
+        "refused reset leaves db intact"
+    );
+}
+
+#[test]
+fn foreground_index_refuses_a_concurrent_index() {
+    let repo = init_repo();
+    let cogz = repo.path().join(".cogz");
+
+    let _guard =
+        cogz::bg_lock::try_acquire_foreground(&cogz).expect("test acquires the foreground lock");
+    let out = run(repo.path(), &["index", "--no-download"]);
+    assert!(
+        !out.status.success(),
+        "a second foreground index must refuse rather than race entity writes"
+    );
+}
