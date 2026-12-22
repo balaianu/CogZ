@@ -48,7 +48,7 @@ An observation with enough supporting observations (count ≥ `promotion_thresho
    - `derived_from` edge to the source observation
    - `supporting_ids` listing all supporters
    - Content copied from the observation
-3. The source observation is not mutated — promotion is additive.
+3. The source observation is superseded (status `superseded`, `superseded_by` pointing at the rule) — its claim now lives in the rule, so it must not keep co-surfacing as independent evidence. If the supersede step fails, the next promotion run retries it: the `derived_from` edge already marks the observation as promoted, so without the retry a failed supersession would be permanent.
 
 Promoted rules are git-tracked and reviewable. The `derived_from` edge provides traceability from the rule back to the observation that generated it.
 
