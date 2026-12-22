@@ -1,0 +1,25 @@
+# cargo-audit configuration. CI runs `cargo audit --deny warnings`, so
+# every warning fails the build unless it is deliberately acknowledged
+# here. An ignore entry is a decision, not silence — each carries its
+# reason. Remove entries as upstream fixes land.
+
+[advisories]
+ignore = [
+    # git2 0.21.0: UB in DiffBinaryFile::data(). CogZ never calls that
+    # API (no DiffBinaryFile/diff_binary use anywhere in src/) and no
+    # fix exists within the 0.21 semver line — a major git2 bump is
+    # its own migration task. Latent-only exposure.
+    "RUSTSEC-2026-0706",
+    # chrono is unmaintained upstream. It is a direct dependency used
+    # pervasively for timestamps; migrating off (jiff/time) is a
+    # dedicated project, not an audit-warning fix. No vulnerability,
+    # no soundness issue — maintenance status only.
+    "RUSTSEC-2026-0543",
+    # humantime unmaintained — transitive through hf-xet/hf-hub; not
+    # directly updatable. Track upstream hf-xet releases.
+    "RUSTSEC-2026-0542",
+    # paste unmaintained — transitive proc-macro through tokenizers;
+    # not directly updatable. Harmless in practice: proc-macro output
+    # is compile-time only.
+    "RUSTSEC-2024-0436",
+]

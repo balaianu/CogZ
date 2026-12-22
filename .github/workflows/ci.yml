@@ -152,4 +152,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: cargo install cargo-audit --locked --version 0.22.2
-      - run: cargo audit
+      # Warnings are supply-chain signal, not noise: yanked crates and
+      # unsoundness advisories pass bare `cargo audit` silently. Deny
+      # them — exceptions require a justified entry in .cargo/audit.toml.
+      - run: cargo audit --deny warnings
