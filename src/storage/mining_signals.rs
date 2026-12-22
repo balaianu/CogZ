@@ -16,7 +16,7 @@ const ERROR_FIX_WINDOW: i64 = 20;
 /// RFC 3339 timestamp `days` ago — the indexable cutoff the v8
 /// migration makes possible (datetime() on the column was not).
 fn cutoff(days: u32) -> String {
-    (chrono::Utc::now() - chrono::Duration::days(days as i64)).to_rfc3339()
+    crate::timestamps::canonical_rfc3339(chrono::Utc::now() - chrono::Duration::days(days as i64))
 }
 
 /// A silenced or empty search followed by indexable file edits before

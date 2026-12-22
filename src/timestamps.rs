@@ -8,6 +8,13 @@
 //! Normalizing every timestamp to one fixed-width UTC form makes
 //! lexicographic order identical to instant order, which is what the
 //! SQL `ORDER BY` clauses and merge survivor selection rely on.
+//!
+//! The canonical width is microseconds: nanosecond-precision input
+//! truncates to micros, so two instants within the same microsecond
+//! compare equal. That error is far below every decision the system
+//! makes on timestamps (merge survivors, recency ordering), and a
+//! wider canonical form would corrupt ordering against existing
+//! micros-width rows, so micros is the deliberate width.
 
 use chrono::{DateTime, SecondsFormat};
 
@@ -20,6 +27,11 @@ fn canonical(dt: DateTime<chrono::Utc>) -> String {
 /// The current time in canonical form.
 pub fn now_rfc3339() -> String {
     canonical(chrono::Utc::now())
+}
+
+/// A computed instant (cutoff, expiry) in canonical form.
+pub fn canonical_rfc3339(dt: DateTime<chrono::Utc>) -> String {
+    canonical(dt)
 }
 
 /// Normalize any valid RFC 3339 timestamp to canonical form.

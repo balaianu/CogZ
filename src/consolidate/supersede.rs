@@ -51,7 +51,7 @@ pub(crate) fn supersede_source(
             .frontmatter
             .insert("superseded_by", FmValue::String(rule_id.to_string()));
         entity_file.status = "superseded".to_string();
-        entity_file.updated_at = chrono::Utc::now().to_rfc3339();
+        entity_file.updated_at = crate::timestamps::now_rfc3339();
 
         write_entity_file(&path, &entity_file).map_err(|e| StorageError::EntityFileWrite {
             path: path.clone(),

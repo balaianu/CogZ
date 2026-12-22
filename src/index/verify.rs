@@ -127,7 +127,7 @@ pub fn verify_entity(
             .entries
             .retain(|(k, _)| k != "stale_reason");
     }
-    entity_file.updated_at = chrono::Utc::now().to_rfc3339();
+    entity_file.updated_at = crate::timestamps::now_rfc3339();
     write_entity_file(&path, &entity_file).map_err(|_| DriftError::NoFile(file_path.clone()))?;
 
     let rel = path.strip_prefix(cogz_dir).unwrap_or(&path);

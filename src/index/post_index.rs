@@ -32,7 +32,7 @@ fn repair_reference_edges(storage: &Storage, declared: &HashMap<String, Vec<Stri
     let existing = ref_targets_batch(&conn, &all_ids);
     let targets: HashSet<String> = declared.values().flat_map(|v| v.iter().cloned()).collect();
     let live = target_states_batch(&conn, &targets.iter().cloned().collect::<Vec<_>>());
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timestamps::now_rfc3339();
     let mut inserted = 0;
     for (entity_id, refs) in declared {
         let have: HashSet<&str> = existing
@@ -317,7 +317,7 @@ pub(crate) fn heal_stale_entities(storage: &Storage, cogz_dir: &Path) -> usize {
             .frontmatter
             .entries
             .retain(|(k, _)| k != "stale_reason");
-        entity_file.updated_at = chrono::Utc::now().to_rfc3339();
+        entity_file.updated_at = crate::timestamps::now_rfc3339();
         if write_entity_file(&path, &entity_file).is_err() {
             continue;
         }
@@ -385,7 +385,7 @@ pub fn post_index_pass(storage: &Storage, cogz_dir: &Path) -> PostIndexStats {
     let _ = crate::storage::set_meta(
         &conn,
         "last_post_index_pass",
-        &chrono::Utc::now().to_rfc3339(),
+        &crate::timestamps::now_rfc3339(),
     );
     stats
 }

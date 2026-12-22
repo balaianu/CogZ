@@ -97,7 +97,7 @@ fn verify_reactivation_ignores_navigational_stale_knowledge_refs() {
                     target_id: t.to_string(),
                     edge_type: "references".to_string(),
                     weight: 1.0,
-                    created_at: chrono::Utc::now().to_rfc3339(),
+                    created_at: crate::timestamps::now_rfc3339(),
                 },
             )
             .unwrap();

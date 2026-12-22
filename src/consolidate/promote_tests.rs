@@ -33,7 +33,7 @@ fn add_supports_edge(conn: &Connection, source: &str, target: &str) {
             target_id: target.to_string(),
             edge_type: "supports".to_string(),
             weight: 1.0,
-            created_at: chrono::Utc::now().to_rfc3339(),
+            created_at: crate::timestamps::now_rfc3339(),
         },
     )
     .unwrap();
@@ -354,7 +354,7 @@ fn failed_supersession_is_retried_on_next_pass() {
                 target_id: obs_id.to_string(),
                 edge_type: "derived_from".to_string(),
                 weight: 1.0,
-                created_at: chrono::Utc::now().to_rfc3339(),
+                created_at: crate::timestamps::now_rfc3339(),
             },
         )
         .unwrap();

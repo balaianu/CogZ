@@ -185,7 +185,7 @@ fn merge_redirects_edges_and_marks_superseded() {
                 target_id: "a1b2c3d4-e5f6-4789-abcd-000000000042".to_string(),
                 edge_type: "references".to_string(),
                 weight: 1.0,
-                created_at: chrono::Utc::now().to_rfc3339(),
+                created_at: crate::timestamps::now_rfc3339(),
             },
         )
         .unwrap();

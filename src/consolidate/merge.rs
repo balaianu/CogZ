@@ -254,7 +254,7 @@ fn merge_one(
         .frontmatter
         .insert("superseded_by", FmValue::String(root_survivor.clone()));
     entity_file.status = "superseded".to_string();
-    entity_file.updated_at = chrono::Utc::now().to_rfc3339();
+    entity_file.updated_at = crate::timestamps::now_rfc3339();
 
     // Write file first.
     write_entity_file(&path, &entity_file)?;

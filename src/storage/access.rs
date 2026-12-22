@@ -18,7 +18,7 @@ pub fn increment_access_batch(
     if entity_ids.is_empty() {
         return Ok(());
     }
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timestamps::now_rfc3339();
     let tx = conn.unchecked_transaction()?;
     {
         let mut stmt = tx.prepare(

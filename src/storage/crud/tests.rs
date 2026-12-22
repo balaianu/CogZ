@@ -212,7 +212,7 @@ fn delete_entity_cascade_removes_edges_and_nullifies_events() {
             target_id: "b".to_string(),
             edge_type: "references".to_string(),
             weight: 1.0,
-            created_at: chrono::Utc::now().to_rfc3339(),
+            created_at: crate::timestamps::now_rfc3339(),
         },
     )
     .unwrap();

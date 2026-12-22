@@ -74,7 +74,7 @@ pub fn sync_auto_links(storage: &storage::Storage) -> Option<usize> {
     // to O(k × content_length + total_pattern_length).
     let knowledge_types = ["observation", "rule", "knowledge"];
     let mut edges: Vec<Edge> = Vec::new();
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timestamps::now_rfc3339();
 
     // Build the pattern list and a mapping from pattern index to
     // code entity ID. Combine paths and names into one pattern set.

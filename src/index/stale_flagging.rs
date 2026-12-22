@@ -169,7 +169,7 @@ pub fn flag_stale_knowledge(
                 crate::index::drift::STALE_REASON_ORPHANED.to_string(),
             ),
         );
-        entity_file.updated_at = chrono::Utc::now().to_rfc3339();
+        entity_file.updated_at = crate::timestamps::now_rfc3339();
 
         if let Err(e) = write_entity_file(path, &entity_file) {
             tracing::warn!("failed to write {}: {}", path.display(), e);

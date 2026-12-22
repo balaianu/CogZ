@@ -155,7 +155,7 @@ pub fn delete_entity(conn: &Connection, id: &str) -> Result<(), StorageError> {
 /// canonical file. The DB record is intentionally reduced to a
 /// minimal tombstone to preserve graph edges and event history.
 pub fn tombstone_entity(conn: &Connection, id: &str) -> Result<(), StorageError> {
-    tombstone_entity_with_timestamp(conn, id, &chrono::Utc::now().to_rfc3339())
+    tombstone_entity_with_timestamp(conn, id, &crate::timestamps::now_rfc3339())
 }
 
 /// Tombstone an entity using a specific timestamp. Used by prune to

@@ -112,7 +112,7 @@ pub fn update_knowledge_file(
             let conn = storage.conn();
             crate::index::drift::stamp_new_reference_hashes(&conn, &mut entity_file);
         }
-        entity_file.updated_at = chrono::Utc::now().to_rfc3339();
+        entity_file.updated_at = crate::timestamps::now_rfc3339();
 
         // 3.5. Scan for secrets before writing. Knowledge files are
         // committed to git — a secret there is nearly impossible to

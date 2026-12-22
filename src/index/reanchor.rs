@@ -209,7 +209,7 @@ pub fn reanchor_moved_entities(
                 entries.dedup();
             }
         }
-        ef.updated_at = chrono::Utc::now().to_rfc3339();
+        ef.updated_at = crate::timestamps::now_rfc3339();
         if write_entity_file(&path, &ef).is_err() {
             continue;
         }

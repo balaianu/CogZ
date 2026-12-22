@@ -113,7 +113,7 @@ pub fn record_event(
     entity_id: Option<&str>,
     payload: &serde_json::Value,
 ) -> Result<i64, StorageError> {
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timestamps::now_rfc3339();
     conn.execute(
         "INSERT INTO events (event_type, entity_id, payload, created_at)
          VALUES (?1, ?2, ?3, ?4)",

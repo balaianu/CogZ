@@ -152,7 +152,7 @@ pub fn sync_code_edges_incremental(
         return false;
     }
 
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timestamps::now_rfc3339();
 
     for edge in &edges {
         let db_edge = Edge {

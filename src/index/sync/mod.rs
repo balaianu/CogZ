@@ -225,7 +225,7 @@ pub fn sync_code_entities(
     result.had_write_failures |= removed_failures;
 
     // Record last code index timestamp.
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timestamps::now_rfc3339();
     if let Err(e) = storage::set_meta(&conn, "last_code_index", &now) {
         tracing::warn!("failed to record last_code_index: {}", e);
     }
@@ -261,7 +261,7 @@ pub fn sync_code_entities_incremental(
     result.removed_entity_ids = stale_ids;
     result.had_write_failures |= stale_failures;
 
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = crate::timestamps::now_rfc3339();
     if let Err(e) = storage::set_meta(&conn, "last_code_index", &now) {
         tracing::warn!("failed to record last_code_index: {}", e);
     }
@@ -313,7 +313,7 @@ fn convert_entities(
                 _ => continue,
             };
 
-            let now = chrono::Utc::now().to_rfc3339();
+            let now = crate::timestamps::now_rfc3339();
             let entity = Entity {
                 id: id.clone(),
                 r#type: entity_type.as_str().to_string(),

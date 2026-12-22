@@ -150,7 +150,7 @@ pub fn run_prune(
                 entity_file.status = "pruned".to_string();
                 entity_file.title = String::new();
                 entity_file.body = String::new();
-                entity_file.updated_at = chrono::Utc::now().to_rfc3339();
+                entity_file.updated_at = crate::timestamps::now_rfc3339();
                 if let Err(e) = write_entity_file(&file_path, &entity_file) {
                     tracing::warn!(
                         "failed to write tombstone file {}: {} — skipping DB tombstone",

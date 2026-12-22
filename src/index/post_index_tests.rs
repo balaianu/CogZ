@@ -155,7 +155,7 @@ fn heal_considers_auto_reference_edges() {
                     target_id: t.to_string(),
                     edge_type: "auto_references".to_string(),
                     weight: 1.0,
-                    created_at: chrono::Utc::now().to_rfc3339(),
+                    created_at: crate::timestamps::now_rfc3339(),
                 },
             )
             .unwrap();

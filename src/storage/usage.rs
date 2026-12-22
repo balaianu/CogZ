@@ -9,6 +9,8 @@
 
 use rusqlite::Connection;
 
+use crate::timestamps::{canonical_rfc3339, now_rfc3339};
+
 use super::StorageError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,7 +72,7 @@ pub fn record_delivery(
     kind: DeliveryKind,
     event_id: Option<i64>,
 ) -> Result<i64, StorageError> {
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = now_rfc3339();
     conn.execute(
         "INSERT INTO deliveries (kind, event_id, closed, created_at) \
          VALUES (?, ?, 0, ?)",
@@ -87,7 +89,7 @@ pub fn record_delivered(
     delivery_id: i64,
     entries: &[(String, DeliveryTier)],
 ) -> Result<(), StorageError> {
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = now_rfc3339();
     let tx = conn.unchecked_transaction()?;
     {
         let mut stmt = tx.prepare(
@@ -325,7 +327,8 @@ pub fn maybe_sweep_telemetry(conn: &Connection) -> Option<usize> {
         return None;
     }
     let swept = sweep_old_telemetry(conn, TELEMETRY_RETENTION_DAYS).ok()?;
-    if let Err(e) = crate::storage::set_meta(conn, "last_telemetry_sweep", &now.to_rfc3339()) {
+    if let Err(e) = crate::storage::set_meta(conn, "last_telemetry_sweep", &canonical_rfc3339(now))
+    {
         tracing::warn!("failed to record telemetry sweep timestamp: {e}");
     }
     Some(swept)
@@ -344,7 +347,8 @@ pub fn maybe_sweep_telemetry(conn: &Connection) -> Option<usize> {
 pub fn sweep_old_telemetry(conn: &Connection, max_age_days: u32) -> Result<usize, StorageError> {
     // v8 normalized legacy ' ' timestamps — plain string compare is
     // correct and rides idx_*_created_at.
-    let cutoff = (chrono::Utc::now() - chrono::Duration::days(max_age_days as i64)).to_rfc3339();
+    let cutoff =
+        canonical_rfc3339(chrono::Utc::now() - chrono::Duration::days(max_age_days as i64));
     conn.execute(
         "DELETE FROM entity_usage WHERE delivery_id IN \
          (SELECT id FROM deliveries WHERE created_at < ?1)",
@@ -558,7 +562,7 @@ mod tests {
         let conn = storage.conn();
         insert_entity(&conn, "e1", "knowledge/x.md");
 
-        let old = (chrono::Utc::now() - chrono::Duration::days(40)).to_rfc3339();
+        let old = canonical_rfc3339(chrono::Utc::now() - chrono::Duration::days(40));
         conn.execute(
             "INSERT INTO events (event_type, payload, created_at) VALUES ('session_start', '{}', ?)",
             rusqlite::params![old],
@@ -566,7 +570,7 @@ mod tests {
         .unwrap();
         conn.execute(
             "INSERT INTO events (event_type, payload, created_at) VALUES ('session_start', '{}', ?)",
-            rusqlite::params![chrono::Utc::now().to_rfc3339()],
+            rusqlite::params![now_rfc3339()],
         )
         .unwrap();
         // Old delivery + usage row should cascade-delete; recent one stays.
@@ -614,7 +618,7 @@ mod tests {
         assert_eq!(maybe_sweep_telemetry(&conn), None);
 
         // Backdate the stamp past the window — the sweep fires again.
-        let old = (chrono::Utc::now() - chrono::Duration::hours(25)).to_rfc3339();
+        let old = canonical_rfc3339(chrono::Utc::now() - chrono::Duration::hours(25));
         crate::storage::set_meta(&conn, "last_telemetry_sweep", &old).unwrap();
         assert!(maybe_sweep_telemetry(&conn).is_some());
     }

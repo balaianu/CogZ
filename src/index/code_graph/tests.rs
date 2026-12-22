@@ -252,8 +252,8 @@ fn reindex_preserves_references_edges() {
                 file_path: None,
                 status: "active".to_string(),
                 content_hash: None,
-                created_at: chrono::Utc::now().to_rfc3339(),
-                updated_at: chrono::Utc::now().to_rfc3339(),
+                created_at: crate::timestamps::now_rfc3339(),
+                updated_at: crate::timestamps::now_rfc3339(),
             },
         )
         .unwrap();
@@ -264,7 +264,7 @@ fn reindex_preserves_references_edges() {
                 target_id: bar_id.clone(),
                 edge_type: "references".to_string(),
                 weight: 1.0,
-                created_at: chrono::Utc::now().to_rfc3339(),
+                created_at: crate::timestamps::now_rfc3339(),
             },
         )
         .unwrap();

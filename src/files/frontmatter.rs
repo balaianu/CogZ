@@ -5,7 +5,6 @@
 //! multi-line strings. This avoids a full YAML dependency for what is
 //! a very constrained format.
 
-use std::fmt::Write;
 
 use super::yaml_escape;
 

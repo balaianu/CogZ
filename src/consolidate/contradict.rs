@@ -254,7 +254,7 @@ pub fn record_contradictions(
     entity_file
         .frontmatter
         .insert("contradicts", FmValue::Array(contradicts_ids.to_vec()));
-    entity_file.updated_at = chrono::Utc::now().to_rfc3339();
+    entity_file.updated_at = crate::timestamps::now_rfc3339();
     write_entity_file(file_path, &entity_file).map_err(|e| {
         crate::storage::StorageError::EntityFileWrite {
             path: file_path.to_path_buf(),

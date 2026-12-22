@@ -80,7 +80,7 @@ pub(crate) fn make_knowledge(
             target_id: code_id.to_string(),
             edge_type: "references".to_string(),
             weight: 1.0,
-            created_at: chrono::Utc::now().to_rfc3339(),
+            created_at: crate::timestamps::now_rfc3339(),
         },
     )
     .unwrap();
@@ -143,7 +143,7 @@ pub(crate) fn make_auto_ref_edge(storage: &Storage, source_id: &str, target_id: 
             target_id: target_id.to_string(),
             edge_type: "auto_references".to_string(),
             weight: 1.0,
-            created_at: chrono::Utc::now().to_rfc3339(),
+            created_at: crate::timestamps::now_rfc3339(),
         },
     )
     .unwrap();
@@ -294,7 +294,7 @@ pub(crate) fn entity(
                 target_id: r.to_string(),
                 edge_type: "references".to_string(),
                 weight: 1.0,
-                created_at: chrono::Utc::now().to_rfc3339(),
+                created_at: crate::timestamps::now_rfc3339(),
             },
         )
         .unwrap();

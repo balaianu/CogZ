@@ -23,7 +23,7 @@ fn edge(source: &str, target: &str, edge_type: &str) -> Edge {
         target_id: target.to_string(),
         edge_type: edge_type.to_string(),
         weight: 1.0,
-        created_at: chrono::Utc::now().to_rfc3339(),
+        created_at: crate::timestamps::now_rfc3339(),
     }
 }
 

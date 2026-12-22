@@ -85,7 +85,7 @@ fn flags_living_entity_referencing_changed_code() {
             target_id: "code-uuid-1".to_string(),
             edge_type: "references".to_string(),
             weight: 1.0,
-            created_at: chrono::Utc::now().to_rfc3339(),
+            created_at: crate::timestamps::now_rfc3339(),
         },
     )
     .unwrap();
@@ -145,7 +145,7 @@ fn does_not_flag_already_stale() {
             target_id: "code-uuid-2".to_string(),
             edge_type: "references".to_string(),
             weight: 1.0,
-            created_at: chrono::Utc::now().to_rfc3339(),
+            created_at: crate::timestamps::now_rfc3339(),
         },
     )
     .unwrap();
@@ -219,7 +219,7 @@ fn flags_multiple_referencing_entities() {
                 target_id: "code-uuid-4".to_string(),
                 edge_type: "references".to_string(),
                 weight: 1.0,
-                created_at: chrono::Utc::now().to_rfc3339(),
+                created_at: crate::timestamps::now_rfc3339(),
             },
         )
         .unwrap();
@@ -262,7 +262,7 @@ fn flags_auto_references_edges() {
             target_id: "code-auto-1".to_string(),
             edge_type: "auto_references".to_string(),
             weight: 1.0,
-            created_at: chrono::Utc::now().to_rfc3339(),
+            created_at: crate::timestamps::now_rfc3339(),
         },
     )
     .unwrap();
@@ -308,7 +308,7 @@ fn does_not_flag_record_entities() {
             target_id: "code-rec-1".to_string(),
             edge_type: "references".to_string(),
             weight: 1.0,
-            created_at: chrono::Utc::now().to_rfc3339(),
+            created_at: crate::timestamps::now_rfc3339(),
         },
     )
     .unwrap();
@@ -344,7 +344,7 @@ fn does_not_flag_record_entities() {
             target_id: "code-rec-1".to_string(),
             edge_type: "references".to_string(),
             weight: 1.0,
-            created_at: chrono::Utc::now().to_rfc3339(),
+            created_at: crate::timestamps::now_rfc3339(),
         },
     )
     .unwrap();
