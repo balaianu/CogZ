@@ -218,6 +218,35 @@ fn merge_one(
     //    concurrent rejection or a prior merge in the same batch may
     //    have already changed the status; trusting the snapshot
     //    clobbers that write.
+    // A file already superseded means this pair is redundant — a
+    // prior merge in this batch already wrote the canonical state.
+    // But the divergence case matters: if that earlier write landed
+    // and its sync failed, the DB row is still active, and returning
+    // before any sync makes the divergence permanent. Heal with a
+    // plain sync — no status validation, no merge event, no counting —
+    // then skip the pair exactly as the illegal transition did before.
+    if entity_file.status == "superseded" {
+        let relative_path = path
+            .strip_prefix(cogz_dir)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .to_string();
+        let heal = crate::files::sync_single_file(storage, cogz_dir, &relative_path);
+        if let Some(err) = heal.errors.into_iter().next() {
+            tracing::warn!(
+                "merge skip: healing sync for already-superseded {} failed: {}",
+                pair.superseded_id,
+                err.error
+            );
+        }
+        return Err(StorageError::IllegalTransition {
+            from: "superseded".to_string(),
+            to: "superseded".to_string(),
+        }
+        .into());
+    }
+
+    // 2b. Validate the transition — see step 2 above.
     transition_status(&entity_file.status, "superseded")?;
 
     // Set superseded_by in frontmatter.

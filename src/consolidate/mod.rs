@@ -10,6 +10,7 @@ pub mod dedup;
 pub mod merge;
 pub mod numgate;
 pub mod promote;
+pub(crate) mod supersede;
 
 pub use dedup::{
     DedupResult, DuplicateWarning, RejectedMatch, check_duplicate, confirm_duplicate_nli,

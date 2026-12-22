@@ -1,6 +1,7 @@
 //! Tests for observation-to-rule promotion.
 
 use super::*;
+use crate::files::read_entity_file;
 use crate::storage::crud::{Entity, insert_entity};
 use crate::storage::edges::{Edge, insert_edge};
 use crate::storage::ensure_vec_extension;
