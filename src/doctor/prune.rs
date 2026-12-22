@@ -109,7 +109,8 @@ pub fn run_prune(
     // Hold the canonical-file write lock to prevent concurrent writers
     // from clobbering tombstone writes.
     let _file_lock = storage.file_lock()?;
-    let mut tombstoned: Vec<(String, String)> = Vec::new();
+    let mut tombstoned: Vec<(String, String, std::path::PathBuf, crate::files::EntityFile)> =
+        Vec::new();
     for candidate in &candidates {
         // DB-stored paths are not trustworthy: a force-added database
         // can carry absolute or traversing file_path values, and
@@ -131,6 +132,21 @@ pub fn run_prune(
         let file_path = cogz_dir.join(rel);
         match read_entity_file(&file_path) {
             Ok(mut entity_file) => {
+                // The canonical file's own status governs, not the DB
+                // snapshot: a hand-edited file reactivated to `active`
+                // leaves the DB row `rejected` when the transition is
+                // illegal — and emptying an active canonical file
+                // violates the never-prune-active invariant.
+                if !matches!(entity_file.status.as_str(), "rejected" | "superseded") {
+                    tracing::warn!(
+                        "skipping prune of {} — canonical file status is {:?}, not prunable",
+                        candidate.entity_id,
+                        entity_file.status
+                    );
+                    report.skipped += 1;
+                    continue;
+                }
+                let original = entity_file.clone();
                 entity_file.status = "pruned".to_string();
                 entity_file.title = String::new();
                 entity_file.body = String::new();
@@ -144,7 +160,12 @@ pub fn run_prune(
                     report.skipped += 1;
                     continue;
                 }
-                tombstoned.push((candidate.entity_id.clone(), entity_file.updated_at.clone()));
+                tombstoned.push((
+                    candidate.entity_id.clone(),
+                    entity_file.updated_at.clone(),
+                    file_path.clone(),
+                    original,
+                ));
             }
             Err(e) => {
                 tracing::warn!(
@@ -161,11 +182,22 @@ pub fn run_prune(
     // Phase 2: DB work — tombstone entities and delete embeddings
     // under the storage lock. File I/O is already complete. Use the
     // file's updated_at so reset + index reproduces the same row.
+    let mut restored: Vec<(std::path::PathBuf, crate::files::EntityFile)> = Vec::new();
     {
         let conn = storage.conn();
-        for (entity_id, updated_at) in &tombstoned {
+        // Roll back the file when the DB tombstone fails: an emptied
+        // canonical file whose row never became `pruned` cannot be
+        // reconciled by any later sync — the empty title fails
+        // validation permanently. Restoring keeps file and DB
+        // consistently un-pruned so a retry can succeed.
+        for (entity_id, updated_at, file_path, original) in &tombstoned {
             if let Err(e) = tombstone_entity_with_timestamp(&conn, entity_id, updated_at) {
-                tracing::warn!("failed to tombstone {}: {}", entity_id, e);
+                tracing::warn!(
+                    "failed to tombstone {}: {} — restoring canonical file",
+                    entity_id,
+                    e
+                );
+                restored.push((file_path.clone(), original.clone()));
                 report.skipped += 1;
                 continue;
             }
@@ -178,6 +210,16 @@ pub fn run_prune(
         // Enforce tombstone_max_count — remove oldest tombstones.
         let max = config.retention.tombstone_max_count as usize;
         report.tombstones_removed = enforce_tombstone_limit(&conn, max, cogz_dir);
+    }
+
+    for (path, original) in restored {
+        if let Err(e) = write_entity_file(&path, &original) {
+            tracing::warn!(
+                "rollback restore of {} failed: {} — file is empty but row is un-pruned; edit the file manually",
+                path.display(),
+                e
+            );
+        }
     }
 
     Ok(report)
