@@ -146,3 +146,26 @@ fn double_quoted_scalars_keep_backslash_escapes() {
     let val = fm.entries.iter().find(|(k, _)| k == "note").map(|(_, v)| v);
     assert_eq!(val, Some(&FmValue::String("tab\there".to_string())));
 }
+
+#[test]
+fn hostile_keys_round_trip() {
+    // Keys carrying colons, leading dashes, or quotes corrupt the
+    // entry stream when emitted bare — the emitter must quote them
+    // and the parser must find the real separator colon.
+    let mut fm = Frontmatter::new();
+    fm.insert("weird: key", FmValue::String("v1".to_string()));
+    fm.insert("-dash", FmValue::Int(3));
+    fm.insert("plain", FmValue::String("v2".to_string()));
+
+    let s = serialize(&fm);
+    let fm2 = parse(&s).expect("hostile keys must reparse");
+    assert_eq!(fm2.entries, fm.entries, "key round-trip diverged:\n{s}");
+}
+
+#[test]
+fn plain_keys_stay_bare() {
+    let mut fm = Frontmatter::new();
+    fm.insert("status", FmValue::String("active".to_string()));
+    let s = serialize(&fm);
+    assert!(s.contains("status: active"), "plain key got quoted: {s}");
+}

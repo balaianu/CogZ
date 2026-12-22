@@ -10,6 +10,7 @@ pub mod embed_sync;
 pub mod entities;
 pub mod events;
 pub mod fm_json;
+pub mod fm_serialize;
 pub mod frontmatter;
 pub mod hash;
 pub mod refs;

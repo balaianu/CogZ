@@ -11,6 +11,8 @@ use super::yaml_escape;
 
 use thiserror::Error;
 
+pub use super::fm_serialize::serialize;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum FmValue {
     String(String),
@@ -164,27 +166,73 @@ pub fn parse(fm_text: &str) -> Result<Frontmatter, FrontmatterError> {
             continue;
         }
 
-        // Find the first colon that separates key from value
-        let colon_pos = trimmed.find(':').ok_or(FrontmatterError::Parse {
+        // Find the first colon that separates key from value — a
+        // colon inside a quoted key does not separate.
+        let colon_pos = find_key_colon(trimmed).ok_or(FrontmatterError::Parse {
             line: line_no,
             message: "missing ':' separator".to_string(),
         })?;
 
-        let key = trimmed[..colon_pos].trim().to_string();
+        let raw_key = trimmed[..colon_pos].trim();
         let value_str = trimmed[colon_pos + 1..].trim();
 
-        if key.is_empty() {
+        if raw_key.is_empty() {
             return Err(FrontmatterError::Parse {
                 line: line_no,
                 message: "empty key".to_string(),
             });
         }
+        let key = unquote_key(raw_key);
 
         let value = parse_value(value_str)?;
         fm.insert(&key, value);
     }
 
     Ok(fm)
+}
+
+/// Find the key/value separating colon — the first colon that is not
+/// inside a quoted key.
+fn find_key_colon(line: &str) -> Option<usize> {
+    let bytes = line.as_bytes();
+    if bytes.first() == Some(&b'"') || bytes.first() == Some(&b'\'') {
+        let quote = bytes[0];
+        let mut i = 1;
+        while i < bytes.len() {
+            if bytes[i] == b'\\' && quote == b'"' {
+                i += 2;
+                continue;
+            }
+            if bytes[i] == quote {
+                // closing quote — colon must follow (after whitespace)
+                let mut j = i + 1;
+                while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
+                    j += 1;
+                }
+                return if j < bytes.len() && bytes[j] == b':' {
+                    Some(j)
+                } else {
+                    None
+                };
+            }
+            i += 1;
+        }
+        return None;
+    }
+    line.find(':')
+}
+
+/// Decode a possibly-quoted key. Unquoted keys pass through trimmed;
+/// double-quoted keys decode backslash escapes, single-quoted decode
+/// doubling — mirroring scalar rules.
+fn unquote_key(raw: &str) -> String {
+    if raw.len() >= 2 && raw.starts_with('"') && raw.ends_with('"') {
+        yaml_escape::unescape_string(&raw[1..raw.len() - 1])
+    } else if raw.len() >= 2 && raw.starts_with('\'') && raw.ends_with('\'') {
+        raw[1..raw.len() - 1].replace("''", "'")
+    } else {
+        raw.to_string()
+    }
 }
 
 /// Parse a single YAML value string.
@@ -306,93 +354,6 @@ fn parse_inline_array(inner: &str) -> Vec<String> {
             }
         })
         .collect()
-}
-
-/// Serialize a Frontmatter to a YAML string (without delimiters).
-pub fn serialize(fm: &Frontmatter) -> String {
-    let mut out = String::new();
-    for (key, value) in &fm.entries {
-        match value {
-            FmValue::String(s) => {
-                if needs_quotes(s) {
-                    let _ = writeln!(out, "{}: \"{}\"", key, yaml_escape::escape_string(s));
-                } else {
-                    let _ = writeln!(out, "{}: {}", key, s);
-                }
-            }
-            FmValue::Float(f) => {
-                // {:?} always emits a decimal point ("1.0"), so a
-                // whole float reparses as Float rather than Int.
-                let _ = writeln!(out, "{}: {:?}", key, f);
-            }
-            FmValue::Int(i) => {
-                let _ = writeln!(out, "{}: {}", key, i);
-            }
-            FmValue::Bool(b) => {
-                let _ = writeln!(out, "{}: {}", key, b);
-            }
-            FmValue::Array(arr) => {
-                if arr.is_empty() {
-                    let _ = writeln!(out, "{}: []", key);
-                } else {
-                    let items: Vec<String> = arr
-                        .iter()
-                        .map(|s| format!("\"{}\"", yaml_escape::escape_string(s)))
-                        .collect();
-                    let _ = writeln!(out, "{}: [{}]", key, items.join(", "));
-                }
-            }
-        }
-    }
-    out
-}
-
-/// Check if a string value needs quoting in YAML output.
-fn needs_quotes(s: &str) -> bool {
-    if s.is_empty() {
-        // `key:` with nothing after it parses as null, not the empty
-        // string — empties must be quoted to round-trip.
-        return true;
-    }
-    // Quote if it contains special characters, starts with a digit,
-    // or could be confused with a YAML keyword
-    s.contains(':')
-        || s.contains('#')
-        || s.contains('{')
-        || s.contains('}')
-        || s.contains('[')
-        || s.contains(']')
-        || s.contains(',')
-        || s.contains('|')
-        || s.contains('>')
-        || s.contains('&')
-        || s.contains('*')
-        || s.contains('!')
-        || s.contains('?')
-        || s.contains('@')
-        || s.contains('`')
-        || s.contains('"')
-        || s.contains('\'')
-        || s.starts_with(' ')
-        || s.ends_with(' ')
-        // Leading '-' is a block-sequence indicator to real parsers
-        // (`- watch out` scan-errors, bare `-` type-corrupts), and a
-        // leading '%' is a directive indicator — both scan-error.
-        || s.starts_with('-')
-        || s.starts_with('%')
-        // Control chars (\n, \r, \t, NUL...) must be quoted+escaped:
-        // a raw \n would split the entry into two lines on serialize,
-        // and a trailing \r/\t is stripped by the parser's trim.
-        || s.chars().any(|c| c.is_control())
-        // YAML 1.1 boolean/null words — real parsers (PyYAML, ruamel)
-        // read these unquoted as booleans or null, corrupting the
-        // canonical value for any tool but our own parser.
-        || matches!(
-            s.to_ascii_lowercase().as_str(),
-            "true" | "false" | "yes" | "no" | "on" | "off" | "y" | "n" | "null" | "~"
-        )
-        || s.parse::<f64>().is_ok()
-        || s.parse::<i64>().is_ok()
 }
 
 #[cfg(test)]
