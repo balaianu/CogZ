@@ -15,7 +15,7 @@ use rmcp::{
 
 use crate::embed::{ModelType, OnnxEmbeddingModel, OnnxNliModel};
 use crate::mcp::errors::{mcp_internal_error, mcp_invalid_parameter};
-use crate::mcp::repo_cache::{RepoCache, RepoState, make_repo_state};
+use crate::mcp::repo_cache::{OpeningCleanup, RepoCache, RepoState, make_repo_state};
 use crate::mcp::repo_open::{ModelSpec, open_repo};
 
 /// Cache key for embedding models: (model_id, dimension, model_type).
@@ -207,6 +207,13 @@ impl CogzServer {
             // Hold the per-key lock during I/O so concurrent callers wait.
             let _opening_guard = opening_lock.lock().unwrap_or_else(|e| e.into_inner());
 
+            // The Opening marker must not survive this call under any
+            // control flow: open_repo panicking would otherwise strand
+            // it forever, and every later caller would wait, retry, see
+            // the marker, and wait again — a livelock. The guard removes
+            // the marker on drop unless disarmed by a successful finish.
+            let mut cleanup = OpeningCleanup::new(&self.repo_cache, canonical.clone());
+
             match open_repo(
                 &canonical,
                 |spec| self.get_or_create_embedding_model(spec),
@@ -214,10 +221,10 @@ impl CogzServer {
             ) {
                 Ok(state) => {
                     self.repo_cache.finish_open(canonical, state.clone());
+                    cleanup.disarm();
                     return Ok(state);
                 }
                 Err(e) => {
-                    self.repo_cache.remove(&canonical);
                     return Err(e);
                 }
             }

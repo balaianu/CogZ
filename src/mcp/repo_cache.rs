@@ -308,6 +308,37 @@ pub fn make_repo_state(
     })
 }
 
+/// Removes a stranded `Opening` marker unless disarmed — the panic path
+/// of `open_repo` has no other cleanup, and a stranded marker livelocks
+/// every later caller into wait-retry-wait.
+pub(crate) struct OpeningCleanup {
+    cache: Arc<RepoCache>,
+    key: PathBuf,
+    armed: bool,
+}
+
+impl OpeningCleanup {
+    pub(crate) fn new(cache: &Arc<RepoCache>, key: PathBuf) -> Self {
+        Self {
+            cache: cache.clone(),
+            key,
+            armed: true,
+        }
+    }
+
+    pub(crate) fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for OpeningCleanup {
+    fn drop(&mut self) {
+        if self.armed {
+            self.cache.remove(&self.key);
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "repo_cache_tests.rs"]
 mod tests;

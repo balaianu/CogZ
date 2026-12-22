@@ -176,3 +176,44 @@ async fn nonexistent_repo_error_explains_container_mounting() {
         "mount shape must be explicit: {text}"
     );
 }
+
+/// A panic inside open_repo unwinds through the guard: the Opening
+/// marker must not survive, or every later caller waits on it forever.
+/// Teeth: without the guard nothing removes the marker, and the
+/// second begin_open would return None.
+#[test]
+fn armed_guard_removes_the_opening_marker_on_drop() {
+    let cache = Arc::new(RepoCache::new());
+    let key = PathBuf::from("/tmp/test-repo");
+    assert!(cache.begin_open(&key).is_some());
+    assert!(
+        cache.begin_open(&key).is_none(),
+        "marker present while open is in flight"
+    );
+
+    {
+        let _guard = crate::mcp::repo_cache::OpeningCleanup::new(&cache, key.clone());
+    }
+
+    assert!(
+        cache.begin_open(&key).is_some(),
+        "armed guard must remove the stranded marker"
+    );
+}
+
+#[test]
+fn disarmed_guard_leaves_the_entry_alone() {
+    let cache = Arc::new(RepoCache::new());
+    let key = PathBuf::from("/tmp/test-repo");
+    assert!(cache.begin_open(&key).is_some());
+
+    {
+        let mut guard = crate::mcp::repo_cache::OpeningCleanup::new(&cache, key.clone());
+        guard.disarm();
+    }
+
+    assert!(
+        cache.begin_open(&key).is_none(),
+        "disarmed guard must not remove the entry finish_open replaces"
+    );
+}
