@@ -20,7 +20,6 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
-use walkdir::WalkDir;
 
 #[path = "sync_ops.rs"]
 mod sync_ops;
@@ -30,10 +29,9 @@ pub(crate) use sync_ops::{mark_deleted_as_stale, read_and_parse, sync_parsed_fil
 use crate::storage;
 
 use super::duplicates;
-use super::entities::{EntityFile, fm_value_to_json};
-
-/// Subdirectories of `.cogz/` that contain entity files.
-const ENTITY_DIRS: &[&str] = &["knowledge", "rules", "observations"];
+use super::entities::EntityFile;
+use super::fm_json::fm_value_to_json;
+use super::scan::scan_entity_files;
 
 /// Internal error type for sync operations.
 #[derive(Debug, thiserror::Error)]
@@ -124,32 +122,6 @@ pub fn semantic_hash(entity_file: &EntityFile) -> String {
     hasher.update(entity_file.body.as_bytes());
     let hash = hasher.finalize();
     hash.iter().map(|b| format!("{:02x}", b)).collect()
-}
-
-/// Scan a `.cogz/` directory and return all entity file paths found.
-pub fn scan_entity_files(cogz_dir: &Path) -> Vec<PathBuf> {
-    let mut files = Vec::new();
-
-    for subdir in ENTITY_DIRS {
-        let dir = cogz_dir.join(subdir);
-        if !dir.is_dir() {
-            continue;
-        }
-
-        for entry in WalkDir::new(&dir).into_iter().filter_map(|e| e.ok()) {
-            if entry.file_type().is_file() {
-                let path = entry.path();
-                if path.extension().is_some_and(|ext| ext == "md") {
-                    files.push(path.to_path_buf());
-                }
-            }
-        }
-    }
-
-    // Sorted order makes the winner of a duplicate-id collision
-    // deterministic — the same file keeps the id across syncs.
-    files.sort();
-    files
 }
 
 /// Full sync: scan all entity files and sync them to the database.
