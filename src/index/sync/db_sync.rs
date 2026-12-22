@@ -15,7 +15,10 @@ pub(crate) fn sync_entities_to_db(
             Err(e) => {
                 // Without the existing-entity map every entity would
                 // be misclassified as new; abort rather than sync wrong.
+                // Nothing was written — the caller must not advance
+                // the baseline, or these files are never retried.
                 tracing::warn!("failed to fetch existing entities — skipping code sync: {e}");
+                result.had_write_failures = true;
                 return;
             }
         };
@@ -36,6 +39,7 @@ pub(crate) fn sync_entities_to_db(
         Ok(tx) => tx,
         Err(e) => {
             tracing::warn!("failed to begin entity transaction — falling back to autocommit: {e}");
+            let mut failures = 0usize;
             sync_entities_loop(
                 conn,
                 all_entities,
@@ -45,12 +49,15 @@ pub(crate) fn sync_entities_to_db(
                 &mut skipped,
                 &mut migrated,
                 &mut synced_ids,
+                &mut failures,
             );
             apply_counts(result, created, updated, skipped, migrated, synced_ids);
+            result.had_write_failures |= failures > 0;
             return;
         }
     };
 
+    let mut failures = 0usize;
     sync_entities_loop(
         &tx,
         all_entities,
@@ -60,19 +67,24 @@ pub(crate) fn sync_entities_to_db(
         &mut skipped,
         &mut migrated,
         &mut synced_ids,
+        &mut failures,
     );
 
     if let Err(e) = tx.commit() {
         tracing::warn!("failed to commit entity transaction: {e}");
-        // Transaction rolled back — discard created/updated counts
-        // since those writes were undone. But skipped entities were
-        // never modified (hash matched, no SQL executed), so the
-        // skipped count is still accurate.
+        // Transaction rolled back — every write was undone, so the
+        // caller must treat this reindex as failed and not advance
+        // the baseline. Discard created/updated counts since those
+        // writes never landed. Skipped entities were never modified
+        // (hash matched, no SQL executed), so the skipped count is
+        // still accurate.
         result.skipped += skipped;
+        result.had_write_failures = true;
         return;
     }
 
     apply_counts(result, created, updated, skipped, migrated, synced_ids);
+    result.had_write_failures |= failures > 0;
 }
 
 /// Inner loop for entity sync — works with either a `Connection` or
@@ -88,6 +100,7 @@ fn sync_entities_loop(
     skipped: &mut usize,
     migrated: &mut usize,
     synced_ids: &mut Vec<String>,
+    failures: &mut usize,
 ) {
     for (id, entity) in all_entities {
         match existing_map.get(id) {
@@ -98,6 +111,7 @@ fn sync_entities_loop(
                     updated_entity.created_at = existing.created_at.clone();
                     if let Err(e) = storage::crud::update_entity(conn, &updated_entity) {
                         tracing::warn!("failed to reactivate code entity {}: {}", id, e);
+                        *failures += 1;
                         continue;
                     }
                     *updated += 1;
@@ -131,7 +145,8 @@ fn sync_entities_loop(
                         ) {
                             Ok(_) => *migrated += 1,
                             Err(e) => {
-                                tracing::warn!("failed to migrate hash for {}: {}", id, e)
+                                tracing::warn!("failed to migrate hash for {}: {}", id, e);
+                                *failures += 1;
                             }
                         }
                         continue;
@@ -142,6 +157,7 @@ fn sync_entities_loop(
                 updated_entity.created_at = existing.created_at.clone();
                 if let Err(e) = storage::crud::update_entity(conn, &updated_entity) {
                     tracing::warn!("failed to update code entity {}: {}", id, e);
+                    *failures += 1;
                     continue;
                 }
                 *updated += 1;
@@ -150,6 +166,7 @@ fn sync_entities_loop(
             None => {
                 if let Err(e) = storage::crud::insert_entity(conn, entity) {
                     tracing::warn!("failed to insert code entity {}: {}", id, e);
+                    *failures += 1;
                     continue;
                 }
                 *created += 1;
@@ -242,17 +259,22 @@ pub(crate) fn mark_stale_code_entities(
 pub fn mark_stale_for_deleted_files(
     storage: &storage::Storage,
     deleted_paths: &[std::path::PathBuf],
-) -> usize {
+) -> Option<usize> {
     let conn = storage.conn();
     let deleted: Vec<String> = deleted_paths
         .iter()
         .map(|p| crate::index::path_to_string(p))
         .collect();
 
-    storage::crud::mark_code_entities_stale_by_file_paths(&conn, &deleted).unwrap_or_else(|e| {
-        tracing::warn!("failed to mark deleted-file entities stale: {e}");
-        0
-    })
+    match storage::crud::mark_code_entities_stale_by_file_paths(&conn, &deleted) {
+        Ok(count) => Some(count),
+        Err(e) => {
+            // Entities stay wrongly active until retried — callers must
+            // treat this as a write failure, not as "nothing was stale".
+            tracing::warn!("failed to mark deleted-file entities stale: {e}");
+            None
+        }
+    }
 }
 
 /// Mark code entities as stale when they exist in the DB for a changed

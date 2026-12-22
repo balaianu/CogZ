@@ -84,6 +84,11 @@ fn run_reindex_bg_inner(repo: &Path, db_path: &Path) -> anyhow::Result<bool> {
         "reindex-bg: {} created, {} updated, {} stale, {} skipped, {} hash-migrated",
         result.created, result.updated, result.marked_stale, result.skipped, result.hash_migrated
     );
+    if result.had_write_failures {
+        eprintln!(
+            "reindex-bg: WARNING some writes failed — baseline NOT advanced, next reindex retries"
+        );
+    }
 
     // Mine co-change rows for new commits — same channel `index` and
     // `reindex` refresh; without it the feature decays on hook-only

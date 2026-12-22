@@ -7,6 +7,7 @@
 pub mod doctor;
 pub mod embed_bg;
 pub mod models;
+pub mod reindex;
 pub mod reindex_bg;
 mod reject;
 mod reset;
@@ -18,6 +19,7 @@ use cogz::config::Config;
 
 use crate::cli;
 
+pub use reindex::{run_index, run_reindex};
 pub use reject::run_reject;
 pub use reset::run_reset;
 pub(crate) use verify::run_batch_verify;
@@ -28,7 +30,10 @@ pub use models::{run_models_clean, run_models_download, run_models_list};
 
 /// Mine git history for the co-change channel — derived state,
 /// rebuilt wholesale each index. Silent zero on non-git repos.
-fn sync_cochange_report(storage: &cogz::storage::Storage, repo: &Path) -> anyhow::Result<()> {
+pub(crate) fn sync_cochange_report(
+    storage: &cogz::storage::Storage,
+    repo: &Path,
+) -> anyhow::Result<()> {
     let rows = cogz::index::cochange::sync_cochange(storage, repo)?;
     if rows > 0 {
         println!("  Co-change index: {rows} rows");
@@ -179,7 +184,7 @@ pub fn run_status(repo: &Path) -> anyhow::Result<()> {
 /// embedding row — the embed pass heals coverage gaps, not just
 /// freshly-changed entities (model down at index time, dropped
 /// migration rows, interrupted background embed).
-fn embed_targets(
+pub(crate) fn embed_targets(
     storage: &cogz::storage::Storage,
     synced: &[String],
     space: cogz::storage::embeddings::EmbeddingSpace,
@@ -193,212 +198,6 @@ fn embed_targets(
         }
     }
     ids.into_iter().collect()
-}
-
-pub fn run_index(repo: &Path, no_download: bool) -> anyhow::Result<()> {
-    let (config, db_path) = load_config(repo)?;
-    // --no-download must also cover the ORT binary fetch inside model
-    // loading — not just the HuggingFace model downloads below.
-    cogz::embed::set_ort_download_allowed(config.embedding.auto_download && !no_download);
-    let cogz_dir = repo.join(".cogz");
-    let storage = cogz::storage::Storage::open(&db_path, config.embedding.dimension)?;
-    let rewritten = cogz::storage::search_terms::apply_split_identifiers(
-        &storage.conn(),
-        config.index.split_identifiers,
-    )?;
-    if rewritten > 0 {
-        println!("Rewrote identifier search terms for {rewritten} entities");
-    }
-    match cogz::init::upgrade_gitignore(&cogz_dir) {
-        Ok(true) => println!("Added new ignore patterns to .cogz/.gitignore"),
-        Ok(false) => {}
-        Err(e) => eprintln!("warning: could not update .cogz/.gitignore: {e}"),
-    }
-
-    if config.embedding.auto_download && !no_download {
-        models::auto_download_models(&config);
-    }
-
-    println!("Indexing {}...", cogz_dir.display());
-    let result = cogz::files::sync_all(&storage, &cogz_dir);
-
-    println!(
-        "  Created: {}\n  Updated: {}\n  Stale: {}\n  Skipped: {}",
-        result.created, result.updated, result.marked_stale, result.skipped
-    );
-
-    if !result.errors.is_empty() {
-        println!("\n  Errors ({}):", result.errors.len());
-        for err in &result.errors {
-            println!("    {}: {}", err.file_path.display(), err.error);
-        }
-    }
-
-    let file_targets = embed_targets(
-        &storage,
-        &result.synced_entity_ids,
-        cogz::storage::embeddings::EmbeddingSpace::Knowledge,
-    );
-    if !file_targets.is_empty() {
-        let embedded = cli::embed_synced(&storage, &config, &file_targets, &cogz_dir, false);
-        if embedded > 0 {
-            println!("  Embedded: {}", embedded);
-        }
-    }
-
-    println!("\nIndexing source code...");
-    let code_result = cogz::index::index_code(&storage, repo, &config);
-    println!(
-        "  Code entities: {} created, {} updated, {} stale, {} skipped, {} hash-migrated",
-        code_result.created,
-        code_result.updated,
-        code_result.marked_stale,
-        code_result.skipped,
-        code_result.hash_migrated
-    );
-
-    let code_targets = embed_targets(
-        &storage,
-        &code_result.synced_entity_ids,
-        cogz::storage::embeddings::EmbeddingSpace::Code,
-    );
-    if !code_targets.is_empty() {
-        let embedded = cli::embed_synced(&storage, &config, &code_targets, &cogz_dir, false);
-        if embedded > 0 {
-            println!("  Code embedded: {}", embedded);
-        }
-    }
-
-    sync_cochange_report(&storage, repo)?;
-
-    let post = cogz::index::drift::post_index_pass(&storage, &cogz_dir);
-    if post.stale_flagged > 0
-        || post.healed > 0
-        || post.drifted_entities > 0
-        || post.verified_backfilled > 0
-        || post.reanchored > 0
-    {
-        println!(
-            "  Stale knowledge flagged: {} | drifted: {} | healed: {} | provenance stamped: {} | re-anchored: {}",
-            post.stale_flagged,
-            post.drifted_entities,
-            post.healed,
-            post.verified_backfilled,
-            post.reanchored
-        );
-    }
-
-    if result.created + result.updated + code_result.created + code_result.updated == 0 {
-        println!("  Already up to date — no file or source changes since last index.");
-    }
-
-    // Scope the guard: update_baseline re-acquires the connection.
-    let total = {
-        let conn = storage.conn();
-        cogz::storage::crud::count_all(&conn)?
-    };
-    println!("\n  Total entities: {}", total);
-
-    // Only advance the baseline if all source files were successfully
-    // read and parsed. On partial failure, preserve the previous
-    // baseline so the next reindex retries the failed files.
-    if cogz::index::baseline::should_update_baseline(code_result.failed_files != 0) {
-        cogz::index::baseline::update_baseline(&storage, repo);
-    }
-
-    // A successful manual index is the breaker's reset path: the
-    // migration it ran is the same one the background worker was
-    // failing, so background spawning resumes.
-    cogz::hooks::reindex::clear_worker_failures(repo);
-
-    Ok(())
-}
-
-pub fn run_reindex(repo: &Path) -> anyhow::Result<()> {
-    let (config, db_path) = load_config(repo)?;
-    let cogz_dir = repo.join(".cogz");
-
-    if !db_path.exists() {
-        anyhow::bail!(
-            "Database not found at {}. Run `cogz index` first.",
-            db_path.display()
-        );
-    }
-
-    let storage = cogz::storage::Storage::open(&db_path, config.embedding.dimension)?;
-
-    println!("Reindexing (incremental) {}...", cogz_dir.display());
-    let result = cogz::files::sync_incremental(&storage, &cogz_dir);
-
-    println!(
-        "  Created: {}\n  Updated: {}\n  Stale: {}\n  Skipped: {}",
-        result.created, result.updated, result.marked_stale, result.skipped
-    );
-
-    if !result.errors.is_empty() {
-        println!("\n  Errors ({}):", result.errors.len());
-        for err in &result.errors {
-            println!("    {}: {}", err.file_path.display(), err.error);
-        }
-    }
-
-    let file_targets = embed_targets(
-        &storage,
-        &result.synced_entity_ids,
-        cogz::storage::embeddings::EmbeddingSpace::Knowledge,
-    );
-    if !file_targets.is_empty() {
-        let embedded = cli::embed_synced(&storage, &config, &file_targets, &cogz_dir, false);
-        if embedded > 0 {
-            println!("  Embedded: {}", embedded);
-        }
-    }
-
-    println!("\nReindexing source code...");
-    let code_result = cogz::index::reindex_code(&storage, repo, &config);
-
-    if code_result.incremental {
-        println!("  (incremental — git diff)");
-    } else {
-        println!("  (full scan — no git baseline)");
-    }
-    println!(
-        "  Code entities: {} created, {} updated, {} stale, {} skipped, {} hash-migrated",
-        code_result.created,
-        code_result.updated,
-        code_result.marked_stale,
-        code_result.skipped,
-        code_result.hash_migrated
-    );
-
-    let code_targets = embed_targets(
-        &storage,
-        &code_result.synced_entity_ids,
-        cogz::storage::embeddings::EmbeddingSpace::Code,
-    );
-    if !code_targets.is_empty() {
-        let embedded = cli::embed_synced(&storage, &config, &code_targets, &cogz_dir, false);
-        if embedded > 0 {
-            println!("  Code embedded: {}", embedded);
-        }
-    }
-
-    sync_cochange_report(&storage, repo)?;
-
-    let post = cogz::index::drift::post_index_pass(&storage, &cogz_dir);
-    if post.stale_flagged > 0 || post.healed > 0 || post.drifted_entities > 0 || post.reanchored > 0
-    {
-        println!(
-            "  Stale knowledge flagged: {} | drifted: {} | healed: {} | provenance stamped: {} | re-anchored: {}",
-            post.stale_flagged,
-            post.drifted_entities,
-            post.healed,
-            post.verified_backfilled,
-            post.reanchored
-        );
-    }
-
-    Ok(())
 }
 
 pub fn run_consolidate(repo: &Path, dry_run: bool) -> anyhow::Result<()> {

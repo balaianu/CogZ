@@ -17,6 +17,7 @@ pub(crate) mod post_index;
 pub mod reanchor;
 pub(crate) mod refstate;
 pub mod reindex;
+pub mod reindex_single;
 pub mod stale_flagging;
 pub mod sync;
 pub mod tree_sitter;
@@ -48,6 +49,7 @@ pub fn path_to_string(path: &Path) -> String {
 
 pub use gitignore::is_test_file;
 pub use reindex::ReindexResult;
+pub use reindex_single::reindex_single_file;
 pub use sync::{CodeSyncResult, mark_stale_for_deleted_files};
 
 /// Index code entities from the repository.
@@ -84,7 +86,13 @@ pub fn index_code(storage: &storage::Storage, repo_root: &Path, config: &Config)
     // Aborting the full rebuild keeps the previous edge set intact
     // until the next successful full index.
     if parsed.failed_paths.is_empty() {
-        code_graph::sync_code_edges(storage, &parsed.entities_by_file, &parsed.raw_edges_by_file);
+        if !code_graph::sync_code_edges(
+            storage,
+            &parsed.entities_by_file,
+            &parsed.raw_edges_by_file,
+        ) {
+            result.had_write_failures = true;
+        }
     } else {
         tracing::warn!(
             "skipping structural edge rebuild due to {} failed source read(s)",
@@ -93,9 +101,12 @@ pub fn index_code(storage: &storage::Storage, repo_root: &Path, config: &Config)
     }
 
     // Phase 5: auto-link knowledge entities to code entities.
-    let link_count = auto_link::sync_auto_links(storage);
-    if link_count > 0 {
-        tracing::info!("auto-linked {} knowledge→code edges", link_count);
+    match auto_link::sync_auto_links(storage) {
+        Some(link_count) if link_count > 0 => {
+            tracing::info!("auto-linked {} knowledge→code edges", link_count);
+        }
+        None => result.had_write_failures = true,
+        _ => {}
     }
 
     result
@@ -167,7 +178,7 @@ pub fn reindex_code(
             // Advance the baseline only if all changed files were
             // successfully read. On partial failure, preserve the
             // previous baseline so the next reindex retries them.
-            if baseline::should_update_baseline(result.had_read_failures) {
+            if baseline::should_update_baseline(result.had_failures()) {
                 baseline::update_baseline(storage, repo_root);
             }
             result
@@ -204,98 +215,10 @@ pub fn reindex_code(
                 changed_code_ids: result.synced_entity_ids,
                 deleted_code_ids,
                 had_read_failures: result.failed_files > 0,
+                had_write_failures: result.had_write_failures,
             }
         }
     }
-}
-
-/// Reindex a single source file. Used by hooks when a file_save event
-/// provides the exact file path — skips git diff and baseline update.
-///
-/// Does NOT update the baseline commit. The next `cogz reindex` will
-/// catch this file again via git diff, which is cheap and safe.
-pub fn reindex_single_file(
-    storage: &storage::Storage,
-    repo_root: &Path,
-    file_path: &str,
-    index_config: &crate::config::IndexConfig,
-) -> ReindexResult {
-    let path = std::path::PathBuf::from(file_path);
-    // Hooks report absolute paths; entities must key on repo-relative
-    // paths or every save mints a duplicate entity set under different
-    // UUIDv5s.
-    //
-    // Both branches are containment boundaries, and both must fail
-    // closed: this function is reachable from the exposed `capture_event`
-    // MCP tool, so a `../` or `/repo/../../etc` input is not a clerical
-    // error but the expected shape of an indexing-escape attempt.
-    // Canonicalization happens before any prefix comparison — lexical
-    // stripping alone cannot see `..` components that climb above the
-    // root.
-    let rel = if path.is_absolute() {
-        let root_abs = std::fs::canonicalize(repo_root).unwrap_or_else(|_| repo_root.to_path_buf());
-        let resolved = std::fs::canonicalize(&path)
-            .ok()
-            .and_then(|abs| abs.strip_prefix(&root_abs).ok().map(PathBuf::from));
-        match resolved {
-            Some(r) => r,
-            None => {
-                tracing::warn!("file_save reindex: {} outside repo root", file_path);
-                return ReindexResult::default();
-            }
-        }
-    } else {
-        // Normalize lexically: drop `.`, fold `a/../` pairs, and refuse
-        // the moment a `..` would climb above the root.
-        let mut segments: Vec<std::ffi::OsString> = Vec::new();
-        let mut escaped = false;
-        for component in path.components() {
-            match component {
-                std::path::Component::CurDir => {}
-                std::path::Component::ParentDir => {
-                    if segments.pop().is_none() {
-                        escaped = true;
-                        break;
-                    }
-                }
-                std::path::Component::Normal(seg) => segments.push(seg.to_os_string()),
-                std::path::Component::RootDir | std::path::Component::Prefix(_) => {
-                    escaped = true;
-                    break;
-                }
-            }
-        }
-        if escaped || segments.is_empty() {
-            tracing::warn!("file_save reindex: {} escapes repo root", file_path);
-            return ReindexResult::default();
-        }
-        segments.iter().collect()
-    };
-
-    // `.cogz/` files are memory, not source — the file sync layer owns
-    // them, and the scan excludes them for the same reason.
-    if rel.starts_with(".cogz") {
-        return ReindexResult::default();
-    }
-
-    // The exact-file path bypasses the scan walker, so scan policy —
-    // gitignore, hidden, `[index].deny` — must be re-applied here or a
-    // save hook on a gitignored secrets file indexes it in full.
-    if !crate::index::gitignore::is_indexable(
-        repo_root,
-        &rel,
-        &index_config.allow,
-        &index_config.deny,
-    ) {
-        tracing::debug!("file_save reindex: {} excluded by index policy", file_path);
-        return ReindexResult::default();
-    }
-
-    let changed = vec![detection::ChangedFile {
-        path: rel,
-        change: detection::ChangeType::Modified,
-    }];
-    reindex::reindex_files(storage, repo_root, &changed, index_config.max_file_bytes)
 }
 
 /// Query all stale code entity IDs (function, class, file, module).

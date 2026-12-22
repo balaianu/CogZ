@@ -52,7 +52,7 @@ fn build_sql_query(table: &str) -> String {
     drop(conn);
 
     // Run auto-linking
-    let link_count = index::auto_link::sync_auto_links(&storage);
+    let link_count = index::auto_link::sync_auto_links(&storage).expect("auto-link sync failed");
     assert!(link_count > 0, "should have created auto-link edges");
 
     // Verify the edge exists
@@ -95,7 +95,7 @@ fn compute_embedding_similarity(a: &[f32], b: &[f32]) -> f32 {
     storage::crud::insert_entity(&conn, &entity).unwrap();
     drop(conn);
 
-    let link_count = index::auto_link::sync_auto_links(&storage);
+    let link_count = index::auto_link::sync_auto_links(&storage).expect("auto-link sync failed");
     assert!(link_count > 0, "should link by function name");
 }
 
@@ -123,11 +123,11 @@ fn auto_links_are_rebuildable() {
     drop(conn);
 
     // First run
-    let count1 = index::auto_link::sync_auto_links(&storage);
+    let count1 = index::auto_link::sync_auto_links(&storage).expect("auto-link sync failed");
     assert!(count1 > 0);
 
     // Second run — should not duplicate
-    let count2 = index::auto_link::sync_auto_links(&storage);
+    let count2 = index::auto_link::sync_auto_links(&storage).expect("auto-link sync failed");
     assert_eq!(count2, count1, "re-running should not duplicate edges");
 
     let conn = storage.conn();
@@ -181,7 +181,7 @@ fn auto_links_preserve_manual_references() {
     drop(conn);
 
     // Run auto-linking
-    index::auto_link::sync_auto_links(&storage);
+    index::auto_link::sync_auto_links(&storage).expect("auto-link sync failed");
 
     // Manual references should still be there
     let conn = storage.conn();

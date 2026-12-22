@@ -183,7 +183,7 @@ pub fn sync_code_edges(
     storage: &storage::Storage,
     entities_by_file: &[(String, Vec<CodeEntity>)],
     raw_edges_by_file: &[(String, Vec<RawEdge>)],
-) {
+) -> bool {
     // Phase 1: build name → UUID map and file → children map.
     let (name_to_uuid, file_to_children, simple_name_candidates) = build_name_map(entities_by_file);
 
@@ -212,7 +212,7 @@ pub fn sync_code_edges(
         Ok(tx) => tx,
         Err(e) => {
             tracing::warn!("failed to begin edge transaction: {}", e);
-            return;
+            return false;
         }
     };
 
@@ -221,7 +221,7 @@ pub fn sync_code_edges(
     {
         tracing::warn!("failed to clear structural edges: {}", e);
         // tx drops here → automatic ROLLBACK.
-        return;
+        return false;
     }
 
     let now = chrono::Utc::now().to_rfc3339();
@@ -241,5 +241,7 @@ pub fn sync_code_edges(
 
     if let Err(e) = tx.commit() {
         tracing::warn!("failed to commit edge transaction: {}", e);
+        return false;
     }
+    true
 }

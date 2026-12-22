@@ -23,7 +23,7 @@ pub fn sync_code_edges_incremental(
     storage: &storage::Storage,
     entities_by_file: &[(String, Vec<CodeEntity>)],
     raw_edges_by_file: &[(String, Vec<RawEdge>)],
-) {
+) -> bool {
     // Build name → UUID map from ALL code entities in the DB.
     // One-to-many: duplicate names produce multiple candidates,
     // and resolve_edges skips ambiguous names.
@@ -139,13 +139,13 @@ pub fn sync_code_edges_incremental(
         Ok(tx) => tx,
         Err(e) => {
             tracing::warn!("failed to begin edge transaction: {}", e);
-            return;
+            return false;
         }
     };
 
     if let Err(e) = storage::edges::delete_structural_edges_by_sources(&tx, &changed_entity_ids) {
         tracing::warn!("failed to clear structural edges for changed files: {}", e);
-        return;
+        return false;
     }
 
     let now = chrono::Utc::now().to_rfc3339();
@@ -164,5 +164,7 @@ pub fn sync_code_edges_incremental(
     }
     if let Err(e) = tx.commit() {
         tracing::warn!("failed to commit edge transaction: {}", e);
+        return false;
     }
+    true
 }

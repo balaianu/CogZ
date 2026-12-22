@@ -24,7 +24,7 @@ use crate::storage::query::get_entities_by_type;
 ///
 /// Must be called after both file sync and code sync are complete so
 /// that all entities exist in the DB.
-pub fn sync_auto_links(storage: &storage::Storage) -> usize {
+pub fn sync_auto_links(storage: &storage::Storage) -> Option<usize> {
     let conn = storage.conn();
 
     // Build name → code entity ID map. Only include names that are
@@ -117,7 +117,7 @@ pub fn sync_auto_links(storage: &storage::Storage) -> usize {
         Ok(ac) => ac,
         Err(e) => {
             tracing::warn!("failed to build Aho-Corasick automaton: {}", e);
-            return 0;
+            return None;
         }
     };
 
@@ -188,7 +188,7 @@ pub fn sync_auto_links(storage: &storage::Storage) -> usize {
             // sequence can destroy the graph on partial failure. Keep
             // the previous edges instead.
             tracing::warn!("failed to begin auto-link transaction — keeping previous edges: {e}");
-            return 0;
+            return None;
         }
     };
 
@@ -199,7 +199,7 @@ pub fn sync_auto_links(storage: &storage::Storage) -> usize {
             "failed to clear auto-link edges — keeping previous edges: {}",
             e
         );
-        return 0;
+        return None;
     }
 
     for edge in &edges {
@@ -209,10 +209,10 @@ pub fn sync_auto_links(storage: &storage::Storage) -> usize {
     }
     if let Err(e) = tx.commit() {
         tracing::warn!("failed to commit auto-link transaction: {}", e);
-        return 0;
+        return None;
     }
 
-    count
+    Some(count)
 }
 
 /// Check if a match at [start, end) in `content` is bounded by word

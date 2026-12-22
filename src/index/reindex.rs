@@ -33,6 +33,17 @@ pub struct ReindexResult {
     /// Whether any source file failed to read (I/O error). Used by
     /// the caller to decide whether to advance the baseline commit.
     pub had_read_failures: bool,
+    /// Whether any entity, edge, or auto-link write failed. Used by
+    /// the caller to decide whether to advance the baseline commit —
+    /// writes that never landed must be retried by the next reindex.
+    pub had_write_failures: bool,
+}
+
+impl ReindexResult {
+    /// Any failure — read or write — that must block baseline advancement.
+    pub fn had_failures(&self) -> bool {
+        self.had_read_failures || self.had_write_failures
+    }
 }
 
 /// Process a list of changed files through the full reindex pipeline.
@@ -64,6 +75,7 @@ pub fn reindex_files(
 
     // Sync changed entities to DB (no full stale sweep).
     let sync_result = sync::sync_code_entities_incremental(storage, &parsed.entities_by_file);
+    result.had_write_failures = sync_result.had_write_failures;
     result.created = sync_result.created;
     result.updated = sync_result.updated;
     result.skipped = sync_result.skipped;
@@ -78,24 +90,31 @@ pub fn reindex_files(
     // Re-sync structural edges for changed files only (incremental).
     // Entities and raw edges come from the parse pass above — the
     // file sources are not retained or re-read.
-    if !parsed.entities_by_file.is_empty() {
-        code_graph::sync_code_edges_incremental(
+    if !parsed.entities_by_file.is_empty()
+        && !code_graph::sync_code_edges_incremental(
             storage,
             &parsed.entities_by_file,
             &parsed.raw_edges_by_file,
-        );
+        )
+    {
+        result.had_write_failures = true;
     }
 
     // Rebuild auto-links. Code entity names/paths may have changed,
     // so knowledge→code auto-references need to be resynced. This
     // is a full rebuild (clears and recreates all auto-link edges)
     // to ensure no stale links remain after incremental changes.
-    auto_link::sync_auto_links(storage);
+    if auto_link::sync_auto_links(storage).is_none() {
+        result.had_write_failures = true;
+    }
 
     // Mark deleted files' code entities as stale.
     let deleted_paths: Vec<PathBuf> = deleted.iter().map(|f| f.path.clone()).collect();
     if !deleted_paths.is_empty() {
-        result.marked_stale += sync::mark_stale_for_deleted_files(storage, &deleted_paths);
+        match sync::mark_stale_for_deleted_files(storage, &deleted_paths) {
+            Some(count) => result.marked_stale += count,
+            None => result.had_write_failures = true,
+        }
         // Collect the IDs of stale-marked entities for knowledge flagging.
         // Chunk the query to stay below SQLite's 999-variable limit:
         // 4 type params + N path params per chunk, max 990 paths.

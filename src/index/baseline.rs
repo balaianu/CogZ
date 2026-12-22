@@ -33,9 +33,10 @@ pub fn update_baseline(storage: &Storage, repo_root: &Path) {
 
 /// Whether the baseline should advance after an incremental reindex.
 ///
-/// Only advance when all changed files were successfully read. On
-/// partial failure, preserve the previous baseline so the next
-/// incremental reindex retries the failed files.
-pub fn should_update_baseline(had_read_failures: bool) -> bool {
-    !had_read_failures
+/// Only advance when every changed file was read AND every write
+/// landed. On any failure, preserve the previous baseline so the
+/// next incremental reindex retries — advancing past a failure
+/// permanently skips the files whose writes never landed.
+pub fn should_update_baseline(had_failures: bool) -> bool {
+    !had_failures
 }

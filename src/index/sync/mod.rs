@@ -60,6 +60,17 @@ pub struct CodeSyncResult {
     /// should not advance the incremental baseline when this is non-zero,
     /// so the next reindex retries the failed files.
     pub failed_files: usize,
+    /// Whether any entity write failed (per-row errors or a rolled-back
+    /// commit). Callers must not advance the incremental baseline when
+    /// set — the writes never landed, so the next reindex must retry.
+    pub had_write_failures: bool,
+}
+
+impl CodeSyncResult {
+    /// Any failure — read or write — that must block baseline advancement.
+    pub fn had_failures(&self) -> bool {
+        self.failed_files > 0 || self.had_write_failures
+    }
 }
 
 /// Generate a deterministic UUID v5 for a code entity.
