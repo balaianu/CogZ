@@ -24,16 +24,20 @@ pub fn sync_code_edges_incremental(
     entities_by_file: &[(String, Vec<CodeEntity>)],
     raw_edges_by_file: &[(String, Vec<RawEdge>)],
 ) -> bool {
-    // Build name → UUID map from ALL code entities in the DB.
+    // Build name → UUID map from ACTIVE code entities in the DB.
     // One-to-many: duplicate names produce multiple candidates,
-    // and resolve_edges skips ambiguous names.
+    // and resolve_edges skips ambiguous names. Stale rows are
+    // excluded: a moved or re-created symbol otherwise leaves a
+    // stale duplicate in the map forever, making the name
+    // permanently ambiguous and silently dropping every edge to
+    // the live entity.
     let conn = storage.conn();
     let mut name_to_uuid: HashMap<String, Vec<String>> = HashMap::new();
     let mut simple_name_candidates: HashMap<String, Vec<String>> = HashMap::new();
     let code_types = ["function", "class", "file", "module"];
     for entity_type in &code_types {
         if let Ok(entities) =
-            storage::query::get_entities_by_type(&conn, entity_type, None, 100_000)
+            storage::query::get_entities_by_type(&conn, entity_type, Some("active"), 100_000)
         {
             for entity in entities {
                 // Keys must match build_name_map exactly: the qualified
