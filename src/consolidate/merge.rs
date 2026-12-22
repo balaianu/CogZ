@@ -273,18 +273,12 @@ fn merge_one(
     cogz_dir: &Path,
     pair: &MergeCandidate,
 ) -> Result<(), MergeError> {
-    // 1. Fetch the current entity state from the DB (not the stale
-    //    candidate list — a prior merge in the same batch may have
-    //    already changed its status).
+    // 1. Fetch the entity's file path from the DB. Status is NOT
+    //    validated here — the snapshot can predate a concurrent write.
     let superseded_entity = {
         let conn = storage.conn();
         crate::storage::crud::get_entity(&conn, &pair.superseded_id)?
     };
-
-    // 2. Validate the status transition BEFORE writing the file.
-    //    If the entity is already superseded (from a prior merge),
-    //    this is a no-op pair — skip without touching the file.
-    transition_status(&superseded_entity.status, "superseded")?;
 
     let file_path = superseded_entity
         .file_path
@@ -299,6 +293,13 @@ fn merge_one(
     let _file_lock = storage.file_lock()?;
 
     let mut entity_file = read_entity_file(&path)?;
+
+    // 2. Validate the transition against the canonical file state
+    //    read under the lock — never the pre-lock DB snapshot. A
+    //    concurrent rejection or a prior merge in the same batch may
+    //    have already changed the status; trusting the snapshot
+    //    clobbers that write.
+    transition_status(&entity_file.status, "superseded")?;
 
     // Set superseded_by in frontmatter.
     entity_file

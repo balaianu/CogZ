@@ -245,6 +245,13 @@ pub(crate) fn heal_stale_entities(storage: &Storage, cogz_dir: &Path) -> usize {
         let Ok(mut entity_file) = read_entity_file(&path) else {
             continue;
         };
+        // Heal operates on stale entities only — validate against the
+        // canonical file state read under the lock, never the pre-lock
+        // snapshot. A concurrent rejection carrying the same
+        // stale_reason must not be clobbered back to active.
+        if entity_file.status != "stale" {
+            continue;
+        }
         let reason = entity_file
             .frontmatter
             .get("stale_reason")

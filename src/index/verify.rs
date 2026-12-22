@@ -48,12 +48,12 @@ pub fn verify_entity(
     entity_id: &str,
     opts: &VerifyOptions,
 ) -> Result<VerifyOutcome, DriftError> {
-    let (file_path, prior_status) = {
+    let file_path = {
         let conn = storage.conn();
         conn.query_row(
-            "SELECT file_path, status FROM entities WHERE id = ?1",
+            "SELECT file_path FROM entities WHERE id = ?1",
             [entity_id],
-            |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?)),
+            |r| r.get::<_, Option<String>>(0),
         )
         .map_err(|_| DriftError::NotFound(entity_id.to_string()))?
     };
@@ -114,8 +114,12 @@ pub fn verify_entity(
     // can't substantiate staleness of a dated fact. Living entities
     // still require every reference to resolve active, unless the
     // caller explicitly asserts the claim holds anyway.
+    // The canonical file status read under the lock — never the
+    // pre-lock DB snapshot — decides reactivation. A concurrent
+    // rejection or manual edit landing after the snapshot must not
+    // be clobbered back to active.
     let reactivated =
-        prior_status == "stale" && (is_record || dead.is_empty() || opts.allow_dead_refs);
+        entity_file.status == "stale" && (is_record || dead.is_empty() || opts.allow_dead_refs);
     if reactivated {
         entity_file.status = "active".to_string();
         entity_file

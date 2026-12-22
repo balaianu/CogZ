@@ -95,8 +95,6 @@ pub fn reject_entity_file(
     // Pre-check against the stored status so an illegal transition
     // fails before the canonical file is touched — the sync layer
     // would reject the same transition, but after the file changed.
-    crate::storage::status::transition_status(&entity.status, "rejected")?;
-
     // Canonical-file write lock scopes the read-modify-write-sync
     // sequence so a concurrent writer cannot interleave.
     let (entity_file, relative) = {
@@ -106,6 +104,11 @@ pub fn reject_entity_file(
             path: abs_path.display().to_string(),
             message: e.to_string(),
         })?;
+
+        // Validate against the canonical file state read under the
+        // lock — never the pre-lock DB snapshot, which can predate a
+        // concurrent status write.
+        crate::storage::status::transition_status(&entity_file.status, "rejected")?;
         entity_file.status = "rejected".to_string();
         if let Some(reason) = reason {
             entity_file

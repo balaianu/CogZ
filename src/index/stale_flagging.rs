@@ -135,13 +135,6 @@ pub fn flag_stale_knowledge(
     };
 
     for (entity, path) in &to_flag {
-        // Validate before touching the file — the check only needs the
-        // DB status, and a rejected write used to need a revert.
-        if let Err(e) = transition_status(&entity.status, "stale") {
-            tracing::warn!("illegal status transition for {}: {}", entity.id, e);
-            continue;
-        }
-
         // 1. Read the file, update frontmatter status, write it back.
         let mut entity_file = match read_entity_file(path) {
             Ok(f) => f,
@@ -150,6 +143,24 @@ pub fn flag_stale_knowledge(
                 continue;
             }
         };
+
+        // Validate against the canonical file state read under the
+        // write lock — never the pre-lock DB snapshot. A concurrent
+        // writer (rejection, merge, supersession) may have changed the
+        // status after the snapshot; trusting it clobbers that write
+        // and diverges file from DB.
+        if entity_file.status != "active" {
+            tracing::debug!(
+                "skipping stale flag for {}: file status is {}",
+                entity.id,
+                entity_file.status
+            );
+            continue;
+        }
+        if let Err(e) = transition_status(&entity_file.status, "stale") {
+            tracing::warn!("illegal status transition for {}: {}", entity.id, e);
+            continue;
+        }
 
         entity_file.status = "stale".to_string();
         entity_file.frontmatter.insert(

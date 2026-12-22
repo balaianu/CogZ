@@ -257,14 +257,12 @@ fn supersede_source(
     observation_id: &str,
     rule_id: &str,
 ) -> Result<(), StorageError> {
-    // Re-fetch current state — a prior promotion in this batch may
-    // have already changed the observation's status.
-    let (status, file_path) = {
+    // Fetch the file path only — status validation must happen under
+    // the write lock against canonical file state, never this snapshot.
+    let file_path = {
         let conn = storage.conn();
-        let entity = crate::storage::crud::get_entity(&conn, observation_id)?;
-        (entity.status, entity.file_path)
+        crate::storage::crud::get_entity(&conn, observation_id)?.file_path
     };
-    transition_status(&status, "superseded")?;
     let file_path =
         file_path.ok_or_else(|| StorageError::EntityNotFound(observation_id.to_string()))?;
     let path = resolve_file_path(&file_path, cogz_dir);
@@ -277,6 +275,11 @@ fn supersede_source(
         path: path.clone(),
         source: e,
     })?;
+
+    // Validate against the canonical file state read under the lock —
+    // a concurrent writer or a prior promotion in this batch may have
+    // changed the status after the DB snapshot was taken.
+    transition_status(&entity_file.status, "superseded")?;
     entity_file
         .frontmatter
         .insert("superseded_by", FmValue::String(rule_id.to_string()));
