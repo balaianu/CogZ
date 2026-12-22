@@ -186,6 +186,8 @@ impl CogzServer {
             mcp_invalid_parameter(&msg)
         })?;
 
+        enforce_trusted_roots(&canonical, &crate::config::LocalConfig::load_machine())?;
+
         loop {
             // Fast path: cache hit, config fresh.
             match self.repo_cache.get(&canonical) {
@@ -347,3 +349,42 @@ impl ServerHandler for CogzServer {
             )
     }
 }
+
+/// Confine the MCP server to machine-owner-approved working trees.
+/// Without this gate the server is a confused deputy: it runs with the
+/// machine owner's filesystem powers, and any process that can reach
+/// the stdio channel — including an agent session acting under
+/// injected instructions — can point tools at any repo path on the
+/// machine. Empty `trusted_roots` means unscoped (legacy behavior);
+/// the machine owner opts into confinement, never the repo.
+///
+/// Component-aware matching: `starts_with` on paths compares whole
+/// components, so `/home/me/src` does not trust `/home/me/src-evil`.
+/// Roots are canonicalized before comparison because the repo path
+/// is — a root spelled through a symlink must still match.
+pub fn enforce_trusted_roots(
+    canonical: &std::path::Path,
+    local: &crate::config::LocalConfig,
+) -> Result<(), McpError> {
+    if local.trust.trusted_roots.is_empty() {
+        return Ok(());
+    }
+    for root in &local.trust.trusted_roots {
+        let root_path = std::path::PathBuf::from(root);
+        let Ok(root_canonical) = root_path.canonicalize() else {
+            tracing::warn!("trusted_root {root} does not resolve — skipped");
+            continue;
+        };
+        if canonical.starts_with(&root_canonical) {
+            return Ok(());
+        }
+    }
+    Err(mcp_invalid_parameter(&format!(
+        "Repo path {} is outside the machine-local trusted_roots —          add its parent to ~/.config/cogz/config.toml [trust] trusted_roots to allow it.",
+        canonical.display()
+    )))
+}
+
+#[cfg(test)]
+#[path = "trust_tests.rs"]
+mod trust_tests;
