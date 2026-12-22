@@ -173,4 +173,3 @@ pub(super) fn find_merge_candidates(
 
     Ok(candidates)
 }
-
