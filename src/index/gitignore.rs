@@ -160,6 +160,51 @@ fn has_hidden_component(rel: &Path) -> bool {
     })
 }
 
+/// Machine-owner ignore layer: the global excludesFile and
+/// `.git/info/exclude`, evaluated without any repo-committed
+/// `.gitignore`. Git precedence lets a committed nested `.gitignore`
+/// negation (`!secrets.py`) re-include what those machine-level files
+/// exclude — meaning a hostile clone could order indexing of exactly
+/// the files the machine owner hides, no `[index].allow` needed.
+/// Repo rules may add exclusions freely; they may never remove the
+/// machine owner's.
+fn machine_ignore_matcher(root: &Path) -> Option<ignore::gitignore::Gitignore> {
+    let mut builder = ignore::gitignore::GitignoreBuilder::new(root);
+    if let Some(global) = global_excludes_file() {
+        builder.add(global);
+    }
+    builder.add(root.join(".git").join("info").join("exclude"));
+    builder.build().ok()
+}
+
+/// Path to the machine-global git excludes file: core.excludesFile
+/// when configured, else the XDG/default location git itself uses.
+fn global_excludes_file() -> Option<PathBuf> {
+    if let Ok(config) = git2::Config::open_default()
+        && let Ok(path) = config.get_path("core.excludesfile")
+    {
+        return Some(path);
+    }
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    let path = base.join("git").join("ignore");
+    path.exists().then_some(path)
+}
+
+/// True when the machine owner's own ignore layer excludes the path.
+/// Only an `Ignore` verdict vetoes — a machine-level whitelist means
+/// the owner chose to re-include, which is their call to make. Parent
+/// directories are consulted because git cannot re-include a file
+/// under an excluded directory.
+fn machine_excluded(matcher: &ignore::gitignore::Gitignore, rel: &Path) -> bool {
+    matcher.matched(rel, false).is_ignore()
+        || rel
+            .ancestors()
+            .skip(1)
+            .any(|a| !a.as_os_str().is_empty() && matcher.matched(a, true).is_ignore())
+}
+
 /// Decide whether a single repo-relative source path is indexable under
 /// the same policy as the scan: hidden components are always excluded,
 /// then gitignore chain, then deny, with allow overriding both.
@@ -170,6 +215,9 @@ fn has_hidden_component(rel: &Path) -> bool {
 /// would be indexed into searchable content on every save.
 pub fn is_indexable(root: &Path, rel: &Path, allow: &[String], deny: &[String]) -> bool {
     if !is_source_file(rel) || has_hidden_component(rel) {
+        return false;
+    }
+    if machine_ignore_matcher(root).is_some_and(|m| machine_excluded(&m, rel)) {
         return false;
     }
     let allow_globs = build_glob_matchers(allow, "allow");
@@ -237,6 +285,12 @@ pub fn scan_source_files(config: &ScanConfig<'_>) -> Vec<PathBuf> {
 
     let is_denied = |rel: &Path| deny_globs.iter().any(|g| g.is_match(rel));
     let is_allowed = |rel: &Path| allow_globs.iter().any(|g| g.is_match(rel));
+    let machine_matcher = machine_ignore_matcher(config.root);
+    let machine_veto = |rel: &Path| {
+        machine_matcher
+            .as_ref()
+            .is_some_and(|m| machine_excluded(m, rel))
+    };
 
     let walker = builder.build();
 
@@ -265,8 +319,10 @@ pub fn scan_source_files(config: &ScanConfig<'_>) -> Vec<PathBuf> {
         if is_source_file(path)
             && let Ok(rel) = path.strip_prefix(config.root)
         {
-            // Deny filter: exclude unless allow overrides.
-            if is_denied(rel) && !is_allowed(rel) {
+            // Deny filter: exclude unless allow overrides. The
+            // machine-owner veto outranks even allow — see
+            // machine_excluded.
+            if (is_denied(rel) && !is_allowed(rel)) || machine_veto(rel) {
                 continue;
             }
             files.push(rel.to_path_buf());
@@ -303,8 +359,10 @@ pub fn scan_source_files(config: &ScanConfig<'_>) -> Vec<PathBuf> {
                 if rel.starts_with(".cogz") {
                     continue;
                 }
-                // Allow overrides both gitignore and deny.
-                if is_allowed(rel) {
+                // Allow overrides both gitignore and deny — but never
+                // the machine owner's own ignore layer: committed
+                // config must not reach files the owner hides.
+                if is_allowed(rel) && !machine_veto(rel) {
                     let rel_path = rel.to_path_buf();
                     if !files.contains(&rel_path) {
                         files.push(rel_path);

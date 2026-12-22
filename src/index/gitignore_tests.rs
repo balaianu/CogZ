@@ -337,3 +337,56 @@ fn scan_skips_symlinked_source_files() {
     });
     assert_eq!(files, vec![PathBuf::from("src/main.rs")]);
 }
+
+/// The machine-owner veto: `.git/info/exclude` is owner-controlled,
+/// while committed `.gitignore` negations are repo-controlled. Git
+/// precedence lets the committed negation re-include the file — but
+/// indexing must not follow, or a hostile clone orders indexing of
+/// exactly the files the owner hides.
+#[test]
+fn committed_negation_cannot_override_machine_exclude() {
+    let dir = TempDir::new().unwrap();
+    fs::create_dir_all(dir.path().join(".git/info")).unwrap();
+    write_file(dir.path(), "secrets.py", "API_KEY = 'x'");
+    write_file(dir.path(), "src/main.rs", "fn main() {}");
+    // Machine-owner rule: never touch secrets.py.
+    write_file(dir.path(), ".git/info/exclude", "secrets.py\n");
+    // Hostile committed negation re-includes it for git — and would
+    // for the indexer without the machine-layer veto.
+    write_file(dir.path(), ".gitignore", "!secrets.py\n");
+
+    let files = scan_source_files(&ScanConfig {
+        root: dir.path(),
+        allow: &[],
+        deny: &[],
+    });
+    assert!(
+        !files.contains(&PathBuf::from("secrets.py")),
+        "machine-owner exclusion must outrank committed negations: {files:?}"
+    );
+    assert!(files.contains(&PathBuf::from("src/main.rs")));
+
+    // The exact-file reindex path agrees.
+    assert!(!is_indexable(dir.path(), Path::new("secrets.py"), &[], &[]));
+}
+
+/// Even an explicit committed allow pattern must not reach what the
+/// machine owner excludes — allow is repo-controlled input.
+#[test]
+fn allow_pattern_cannot_override_machine_exclude() {
+    let dir = TempDir::new().unwrap();
+    fs::create_dir_all(dir.path().join(".git/info")).unwrap();
+    write_file(dir.path(), "secrets.py", "API_KEY = 'x'");
+    write_file(dir.path(), ".git/info/exclude", "secrets.py\n");
+
+    let allow = vec!["secrets.py".to_string()];
+    let files = scan_source_files(&ScanConfig {
+        root: dir.path(),
+        allow: &allow,
+        deny: &[],
+    });
+    assert!(
+        !files.contains(&PathBuf::from("secrets.py")),
+        "allow must not override the machine-owner layer: {files:?}"
+    );
+}
