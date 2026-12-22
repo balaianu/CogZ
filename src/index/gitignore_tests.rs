@@ -306,3 +306,34 @@ fn test_file_detection_edge_cases() {
     assert!(is_test_file("a/b/c/d/e/tests/foo.rs"));
     assert!(is_test_file("a/b/c/d/e/__tests__/foo.test.ts"));
 }
+
+#[test]
+fn scan_skips_symlinked_source_files() {
+    let dir = TempDir::new().unwrap();
+    let repo = dir.path().join("repo");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    write_file(&repo, "src/main.rs", "fn main() {}");
+    // A symlinked file — whether it points inside or outside the repo —
+    // is never indexed: following it either escapes containment or
+    // duplicates content under a second path.
+    let outside = dir.path().join("outside.rs");
+    fs::write(&outside, "fn outside() {}").unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside, repo.join("src/env.rs")).unwrap();
+        std::os::unix::fs::symlink("src/main.rs", repo.join("src/dup.rs")).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::symlink_file(&outside, repo.join("src/env.rs")).unwrap();
+        std::os::windows::fs::symlink_file(repo.join("src/main.rs"), repo.join("src/dup.rs"))
+            .unwrap();
+    }
+
+    let files = scan_source_files(&ScanConfig {
+        root: &repo,
+        allow: &[],
+        deny: &[],
+    });
+    assert_eq!(files, vec![PathBuf::from("src/main.rs")]);
+}

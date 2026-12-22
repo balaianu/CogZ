@@ -183,10 +183,13 @@ pub fn scan_source_files(config: &ScanConfig<'_>) -> Vec<PathBuf> {
             Ok(e) => e,
             Err(_) => continue,
         };
-        let path = entry.path();
-        if !path.is_file() {
+        // The walker's file type never follows symlinks, so a committed
+        // link such as `env.py -> /proc/self/environ` is not a file here
+        // even though `path.is_file()` would follow it out of the repo.
+        if !entry.file_type().is_some_and(|ft| ft.is_file()) {
             continue;
         }
+        let path = entry.path();
 
         // Skip .cogz/ directory — handled by file sync layer
         if path
@@ -225,8 +228,11 @@ pub fn scan_source_files(config: &ScanConfig<'_>) -> Vec<PathBuf> {
                 Ok(e) => e,
                 Err(_) => continue,
             };
+            if !entry.file_type().is_some_and(|ft| ft.is_file()) {
+                continue;
+            }
             let path = entry.path();
-            if !path.is_file() || !is_source_file(path) {
+            if !is_source_file(path) {
                 continue;
             }
             if let Ok(rel) = path.strip_prefix(config.root) {

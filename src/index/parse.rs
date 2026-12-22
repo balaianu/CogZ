@@ -43,8 +43,38 @@ pub fn parse_source_files(repo_root: &Path, rel_paths: &[PathBuf], max_bytes: u6
     let mut failed_paths: HashSet<String> = HashSet::new();
     let mut had_read_failures = false;
 
+    // Containment is decided on canonical paths only. A committed
+    // symlink (`env.py -> /proc/self/environ`) or a `../` path from an
+    // exact-file reindex request must not read outside the repo —
+    // indexed content is searchable in full, so a leak here is a leak
+    // to every agent that can query the index.
+    let canonical_root =
+        std::fs::canonicalize(repo_root).unwrap_or_else(|_| repo_root.to_path_buf());
     for rel_path in rel_paths {
         let abs_path = repo_root.join(rel_path);
+        if std::fs::symlink_metadata(&abs_path).is_ok_and(|m| m.file_type().is_symlink()) {
+            tracing::warn!(
+                "skipping {}: symlinked files are not indexed",
+                abs_path.display()
+            );
+            failed_paths.insert(path_to_string(rel_path));
+            continue;
+        }
+        match std::fs::canonicalize(&abs_path) {
+            Ok(canonical) if canonical.starts_with(&canonical_root) => {}
+            Ok(_) => {
+                tracing::warn!("skipping {}: outside repo root", abs_path.display());
+                failed_paths.insert(path_to_string(rel_path));
+                continue;
+            }
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                tracing::warn!("failed to resolve {}: {}", abs_path.display(), e);
+                failed_paths.insert(path_to_string(rel_path));
+                had_read_failures = true;
+                continue;
+            }
+            Err(_) => {}
+        };
         if let Ok(meta) = std::fs::metadata(&abs_path)
             && meta.len() > max_bytes
         {
@@ -148,5 +178,76 @@ mod tests {
         assert!(parsed.failed_paths.contains("big.py"));
         assert!(!parsed.had_read_failures);
         assert_eq!(parsed.entities_by_file.len(), 1);
+    }
+
+    #[test]
+    fn symlinked_file_is_never_read() {
+        // A symlinked leaf — even one the size and extension of a source
+        // file — must not be followed: its target can live anywhere on
+        // disk, and indexed content is fully searchable.
+        let dir = tempfile::tempdir().unwrap();
+        let secret = dir.path().join("secret.txt");
+        std::fs::write(
+            &secret,
+            "def secret():
+    pass
+",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&secret, dir.path().join("link.py")).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_file(&secret, dir.path().join("link.py")).unwrap();
+        std::fs::write(
+            dir.path().join("ok.py"),
+            "def f():
+    pass
+",
+        )
+        .unwrap();
+
+        let parsed = parse_source_files(
+            dir.path(),
+            &[PathBuf::from("link.py"), PathBuf::from("ok.py")],
+            u64::MAX,
+        );
+
+        assert!(parsed.failed_paths.contains("link.py"));
+        assert!(!parsed.had_read_failures);
+        assert_eq!(parsed.entities_by_file.len(), 1);
+    }
+
+    #[test]
+    fn parent_dir_escape_is_never_read() {
+        // `../` in a requested path must not resolve outside the root:
+        // containment is decided on the canonical path, not lexically.
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        std::fs::write(
+            dir.path().join("outside.py"),
+            "def outside():
+    pass
+",
+        )
+        .unwrap();
+        std::fs::write(
+            repo.join("src/ok.py"),
+            "def f():
+    pass
+",
+        )
+        .unwrap();
+
+        let parsed = parse_source_files(
+            &repo,
+            &[PathBuf::from("../outside.py"), PathBuf::from("src/ok.py")],
+            u64::MAX,
+        );
+
+        assert!(parsed.failed_paths.contains("../outside.py"));
+        assert!(!parsed.had_read_failures);
+        assert_eq!(parsed.entities_by_file.len(), 1);
+        assert_eq!(parsed.entities_by_file[0].0, "src/ok.py");
     }
 }
