@@ -119,3 +119,30 @@ fn serialize_quotes_yaml_hostile_shapes() {
         assert_eq!(back.as_deref(), Some(input), "round-trip for {input:?}");
     }
 }
+
+#[test]
+fn single_quoted_scalars_decode_doubling_not_backslash() {
+    // YAML single-quote style has exactly one escape: '' means a
+    // literal quote. Backslash is NOT special there — it's a literal
+    // backslash. Treating it like double-quote style corrupts both.
+    for (input, expected) in [
+        ("note: 'it''s fine'", "it's fine"),
+        ("note: 'back\\slash'", "back\\slash"),
+        ("note: 'plain'", "plain"),
+    ] {
+        let fm = parse(input).expect("single-quoted scalar must parse");
+        let val = fm.entries.iter().find(|(k, _)| k == "note").map(|(_, v)| v);
+        assert_eq!(
+            val,
+            Some(&FmValue::String(expected.to_string())),
+            "input {input:?} misparsed"
+        );
+    }
+}
+
+#[test]
+fn double_quoted_scalars_keep_backslash_escapes() {
+    let fm = parse("note: \"tab\\there\"").expect("double-quoted must parse");
+    let val = fm.entries.iter().find(|(k, _)| k == "note").map(|(_, v)| v);
+    assert_eq!(val, Some(&FmValue::String("tab\there".to_string())));
+}

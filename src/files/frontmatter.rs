@@ -219,15 +219,20 @@ fn parse_value(s: &str) -> Result<FmValue, FrontmatterError> {
         return Ok(FmValue::Float(f));
     }
 
-    // Quoted string: "..." or '...'
-    if (s.starts_with('"') && s.ends_with('"') && s.len() >= 2)
-        || (s.starts_with('\'') && s.ends_with('\'') && s.len() >= 2)
-    {
+    // Quoted string: "..." or '...' — the two YAML quoting styles
+    // have different escape rules and mixing them corrupts both.
+    if s.starts_with('"') && s.ends_with('"') && s.len() >= 2 {
         let inner = &s[1..s.len() - 1];
-        // Unescape backslash sequences: \\ → \, \" → "
-        // (matching the serializer's escape_string).
+        // Double-quote style: backslash sequences (matching the
+        // serializer's escape_string).
         let unescaped = yaml_escape::unescape_string(inner);
         return Ok(FmValue::String(unescaped));
+    }
+    if s.starts_with('\'') && s.ends_with('\'') && s.len() >= 2 {
+        // Single-quote style: the ONLY escape is '' for a literal
+        // quote — backslash is an ordinary character there.
+        let inner = &s[1..s.len() - 1];
+        return Ok(FmValue::String(inner.replace("''", "'")));
     }
 
     // Unquoted string
