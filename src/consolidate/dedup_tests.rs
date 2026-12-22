@@ -272,3 +272,52 @@ fn no_rejected_match_without_rejected_entities() {
     let result = check_duplicate(&conn, "u9", "Some claim", "observation", None, &config());
     assert!(result.rejected_match.is_none());
 }
+
+/// The candidate cap silently missed duplicates of anything past it:
+/// with >100 active entities, a duplicate of an older one was never
+/// detected. Teeth: at cap 100 the target below (position 150 by
+/// recency) is invisible; the raised cap covers it. Entities share
+/// updated_at granularity, so insertion order is made distinct by
+/// direct timestamp updates.
+#[test]
+fn duplicate_detected_beyond_old_cap() {
+    let conn = setup();
+    // The duplicate target is inserted FIRST, making it the oldest —
+    // exactly what the recency-ordered cap truncates away first.
+    insert_entity(
+        &conn,
+        &Entity::new("ancient", "observation", "Oldest known issue", "content"),
+    )
+    .unwrap();
+    for i in 0..150 {
+        insert_entity(
+            &conn,
+            &Entity::new(
+                &format!("filler-{i}"),
+                "observation",
+                &format!("Filler topic number {i}"),
+                "content",
+            ),
+        )
+        .unwrap();
+    }
+    // Distinct recency ordering: fillers newer than the target.
+    conn.execute(
+        "UPDATE entities SET updated_at = datetime('now', '+1 hour') WHERE id LIKE 'filler-%'",
+        [],
+    )
+    .unwrap();
+
+    let result = check_duplicate(
+        &conn,
+        "new-id",
+        "Oldest known issue",
+        "observation",
+        None,
+        &config(),
+    );
+    assert!(
+        result.duplicate_warning.is_some(),
+        "duplicate of entity past the old 100-cap must be detected"
+    );
+}

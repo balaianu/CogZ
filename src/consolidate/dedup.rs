@@ -80,6 +80,17 @@ pub struct DuplicateWarning {
 /// `new_id` is the UUID of the just-inserted entity. `new_title` is
 /// its title. `new_embedding` is its embedding vector, if available.
 /// `entity_type` is the string form ("observation", "rule", "knowledge").
+/// Cap on dedup candidates per type. Cost math: the fetch is one
+/// indexed query (~1 KB/row, so 2000 rows ≈ 2 MB), title matching is
+/// in-memory short-string comparison, and the embedding pass runs
+/// vec0 KNN whose cost is corpus-independent — the candidate list
+/// only filters the neighbors it returns. 100 was wildly conservative
+/// and silently missed duplicates of anything past it; 2000 bounds
+/// the pathological while covering any corpus a curated knowledge
+/// base realistically grows. The at-cap warning stays: past it, some
+/// duplicates are missed and the operator should know.
+const DEDUP_CANDIDATE_CAP: i64 = 2000;
+
 pub fn check_duplicate(
     conn: &Connection,
     new_id: &str,
@@ -111,16 +122,17 @@ fn check_duplicate_active(
     // Only compare against active entities. Stale, rejected, superseded,
     // and pruned entities should not trigger duplicate warnings — a new
     // observation that matches a rejected one is not a duplicate.
-    let existing = match get_entities_by_type(conn, entity_type, Some("active"), 100) {
-        Ok(e) => e,
-        Err(err) => {
-            tracing::warn!("dedup candidate fetch failed — duplicate check skipped: {err}");
-            return DedupResult::empty();
-        }
-    };
-    if existing.len() >= 100 {
+    let existing =
+        match get_entities_by_type(conn, entity_type, Some("active"), DEDUP_CANDIDATE_CAP) {
+            Ok(e) => e,
+            Err(err) => {
+                tracing::warn!("dedup candidate fetch failed — duplicate check skipped: {err}");
+                return DedupResult::empty();
+            }
+        };
+    if existing.len() as i64 >= DEDUP_CANDIDATE_CAP {
         tracing::warn!(
-            "dedup candidate set at cap (100) — duplicates of older {entity_type} entities may be missed"
+            "dedup candidate set at cap ({DEDUP_CANDIDATE_CAP}) — duplicates of older {entity_type} entities may be missed"
         );
     }
 
@@ -164,7 +176,8 @@ fn check_rejected_match(
     new_embedding: Option<&[f32]>,
     config: &ConsolidationConfig,
 ) -> Option<RejectedMatch> {
-    let rejected = get_entities_by_type(conn, entity_type, Some("rejected"), 100).ok()?;
+    let rejected =
+        get_entities_by_type(conn, entity_type, Some("rejected"), DEDUP_CANDIDATE_CAP).ok()?;
     if rejected.is_empty() {
         return None;
     }
