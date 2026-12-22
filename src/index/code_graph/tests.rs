@@ -342,3 +342,30 @@ impl Point {
         .unwrap();
     assert_eq!(non_file_sources, 0, "contains edges must come from files");
 }
+
+#[test]
+fn python_self_method_call_edge_created() {
+    // `self.close()` extracts verbatim as the target text; resolution
+    // must fall back to the trailing segment after `.` exactly as it
+    // does after `::` — otherwise every receiver-method call edge in
+    // OO code is silently dropped.
+    let storage = Storage::open_memory().unwrap();
+    let code = "class Point:\n    def open(self):\n        self.close()\n    def close(self):\n        pass\n";
+    let files = vec![(
+        std::path::PathBuf::from("model.py"),
+        code.to_string(),
+        Language::Python,
+    )];
+
+    index_files(&storage, &files);
+
+    let conn = storage.conn();
+    let edge_exists: bool = conn
+        .query_row(
+            "SELECT COUNT(*) > 0 FROM edges WHERE edge_type = 'calls'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(edge_exists, "self.close() must resolve to Point::close");
+}

@@ -132,12 +132,15 @@ pub fn resolve_edges(
     for raw in raw_edges {
         let source_id = resolve_one(&raw.source_name, name_to_uuid);
         let target_id = resolve_one(&raw.target_name, name_to_uuid).or_else(|| {
-            // Try simple-name fallback only if unambiguous.
-            let simple = raw
-                .target_name
-                .rsplit("::")
-                .next()
-                .or_else(|| raw.target_name.rsplit('.').next())?;
+            // Try simple-name fallback only if unambiguous. Split on
+            // either separator: `::` covers Rust paths, `.` covers
+            // receiver-method calls (self.close, obj.method) in every
+            // language — rsplit(char-closure).next() yields the
+            // trailing segment after whichever came last.
+            let simple = raw.target_name.rsplit(|c| c == ':' || c == '.').next()?;
+            if simple.is_empty() {
+                return None;
+            }
             match simple_name_candidates.get(simple) {
                 Some(candidates) if candidates.len() == 1 => Some(&candidates[0]),
                 _ => None,
