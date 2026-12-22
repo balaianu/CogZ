@@ -322,3 +322,79 @@ fn dead_supporters_do_not_count_toward_promotion() {
         "dead evidence must not promote: {results:?}"
     );
 }
+
+#[test]
+fn failed_supersession_is_retried_on_next_pass() {
+    let storage = setup();
+    let dir = tempfile::tempdir().unwrap();
+    let cogz_dir = dir.path().join(".cogz");
+    let obs_dir = cogz_dir.join("observations").join("2026-01");
+    std::fs::create_dir_all(&obs_dir).unwrap();
+
+    let obs_id = "a1b2c3d4-e5f6-4789-abcd-0000000000d1";
+    let rule_id = "a1b2c3d4-e5f6-4789-abcd-0000000000e1";
+
+    {
+        let conn = storage.conn();
+        let mut obs = Entity::new(obs_id, "observation", "Obs", "promoted content");
+        obs.file_path = Some(format!("observations/2026-01/{obs_id}.md"));
+        insert_entity(&conn, &obs).unwrap();
+        insert_entity(
+            &conn,
+            &Entity::new(rule_id, "rule", "Rule", "promoted content"),
+        )
+        .unwrap();
+        // The derived_from edge exists — evidence the promotion happened —
+        // but the observation is still active: the supersede step failed.
+        insert_edge(
+            &conn,
+            &Edge {
+                source_id: rule_id.to_string(),
+                target_id: obs_id.to_string(),
+                edge_type: "derived_from".to_string(),
+                weight: 1.0,
+                created_at: chrono::Utc::now().to_rfc3339(),
+            },
+        )
+        .unwrap();
+    }
+
+    // Canonical observation file, still active.
+    let mut fm = crate::files::frontmatter::Frontmatter::new();
+    fm.insert("id", FmValue::String(obs_id.to_string()));
+    fm.insert("title", FmValue::String("Obs".to_string()));
+    fm.insert("type", FmValue::String("observation".to_string()));
+    fm.insert("status", FmValue::String("active".to_string()));
+    fm.insert(
+        "created_at",
+        FmValue::String("2026-01-01T00:00:00Z".to_string()),
+    );
+    fm.insert(
+        "updated_at",
+        FmValue::String("2026-01-01T00:00:00Z".to_string()),
+    );
+    fm.insert("references", FmValue::Array(vec![]));
+    std::fs::write(
+        obs_dir.join(format!("{obs_id}.md")),
+        format!(
+            "---\n{}---\n\npromoted content",
+            crate::files::frontmatter::serialize(&fm)
+        ),
+    )
+    .unwrap();
+
+    // A promotion pass must retry the failed supersession before
+    // anything else — the derived_from edge otherwise suppresses the
+    // source forever while it co-surfaces with its own rule.
+    run_promotion(&storage, &cogz_dir, &config(3), false).unwrap();
+
+    let content = std::fs::read_to_string(obs_dir.join(format!("{obs_id}.md"))).unwrap();
+    assert!(
+        content.contains("status: superseded"),
+        "retry must supersede the source, got:\n{content}"
+    );
+    assert!(
+        content.contains(rule_id),
+        "superseded_by must name the rule"
+    );
+}

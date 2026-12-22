@@ -36,6 +36,14 @@ pub fn run_promotion(
     config: &ConsolidationConfig,
     dry_run: bool,
 ) -> Result<Vec<PromotionResult>, StorageError> {
+    // Retry supersessions that failed in earlier runs before anything
+    // else. The skip logic treats a `derived_from` edge as "already
+    // promoted", so without this pass a source whose supersession
+    // failed once would co-surface with its rule forever.
+    if !dry_run {
+        retry_failed_supersessions(storage, cogz_dir);
+    }
+
     let candidates = find_promotion_candidates(storage, config)?;
 
     if dry_run {
@@ -149,6 +157,42 @@ fn find_promotion_candidates(
         }
     }
     Ok(candidates)
+}
+
+/// Re-attempt supersession for observations that have a `derived_from`
+/// edge from a rule but are still active — evidence that a previous
+/// promotion's supersede step failed (lock timeout, I/O error). The
+/// derived_from edge is the "already promoted" marker, so without this
+/// retry the failure was permanent.
+fn retry_failed_supersessions(storage: &crate::storage::Storage, cogz_dir: &Path) {
+    let pairs: Vec<(String, String)> = {
+        let conn = storage.conn();
+        conn.prepare(
+            "SELECT e.source_id, e.target_id FROM edges e \
+             JOIN entities o ON o.id = e.target_id \
+             WHERE e.edge_type = 'derived_from' \
+             AND o.type = 'observation' AND o.status = 'active'",
+        )
+        .and_then(|mut stmt| {
+            stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                .map(|rows| rows.flatten().collect())
+        })
+        .unwrap_or_default()
+    };
+    for (rule_id, observation_id) in pairs {
+        match supersede_source(storage, cogz_dir, &observation_id, &rule_id) {
+            Ok(()) => tracing::info!(
+                "promotion retry: source observation {} superseded by rule {}",
+                observation_id,
+                rule_id
+            ),
+            Err(e) => tracing::warn!(
+                "promotion retry: superseding {} still fails: {}",
+                observation_id,
+                e
+            ),
+        }
+    }
 }
 
 /// Promote a single observation to a rule. Writes the rule file first,
