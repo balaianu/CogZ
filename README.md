@@ -223,6 +223,7 @@ Two non-obvious requirements, both consequences of CogZ being path-sensitive:
 
 1. **Repos must be mounted at their exact host path.** Tool calls pass absolute host paths as `repo` — inside the container those paths must resolve identically, so `-v /home/you/proj:/home/you/proj`, never `-v $(pwd):/repo`. Mount every repo you intend to query.
 2. **The model cache needs a volume** (`cogz-models` above), or every `--rm` run re-downloads the ONNX models — or silently degrades to FTS-only if downloads are disabled.
+3. **Git owner validation is disabled inside the image.** The container runs as a fixed `cogz` user that rarely matches the uid owning a mounted repo, and libgit2's `safe.directory` owner check would otherwise make every git-backed feature (co-change mining, provenance) silently return nothing — so the image sets `COGZ_GIT_TRUST_ALL_OWNERS=1`. The tradeoff is deliberate and worth understanding: libgit2's owner check exists to protect a user opening repositories owned by *other* users, whose `.git/config` or hooks could otherwise execute or mislead in their context. Inside this container the exposure is narrowed — the process is single-purpose, unprivileged, and sees only what you mount — but it is not zero: **only mount repositories you already trust on the host**. A hostile repository is adversarial input to the indexer either way; the owner-validation disable means git-level defenses are not part of the boundary. Mount read-only (`-v /path:/path:ro`) when the container only needs to query.
 
 ## Hook integration
 
