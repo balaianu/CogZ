@@ -4,11 +4,11 @@ title: Configuration reference — .cogz/config.toml sections and validation
 type: knowledge
 status: active
 created_at: "2026-10-28T10:20:46Z"
-updated_at: "2026-10-28T10:20:46Z"
+updated_at: "2026-12-23T12:18:16.564209Z"
 references: ["0b0a90f1-166c-4397-b553-4b5a1b759dbf", "ac43ee1b-2322-4ba1-afcf-cd2464a2d065"]
 category: architecture
 tags: ["configuration", "config-toml", "validation", "knobs"]
-verified_against: ["0b0a90f1-166c-4397-b553-4b5a1b759dbf=7a7ba965c62b93d9db6bdd6b9682784033fdc5049fb3547e2b4c4980a3b2da35", "ac43ee1b-2322-4ba1-afcf-cd2464a2d065=6d5439ce80de3225a8a7babcd69c146c18ba969718f834f08d46f415bab277d3"]
+verified_against: ["0b0a90f1-166c-4397-b553-4b5a1b759dbf=fbc40b3e51903cdbed2b1d0404ec3bdeed42ab8a97ba051980dd58bb983ba487", "ac43ee1b-2322-4ba1-afcf-cd2464a2d065=9496ce1f565ee05d4c46f52476f2daff7eddfdaf997b5c7085b3ae79a6454548"]
 ---
 
 `.cogz/config.toml` — typed, startup-validated, versioned with the
@@ -54,10 +54,18 @@ channels). Graph: `graph_first_enabled`, `graph_max_seeds` 20,
 (either-direction entailment; see consolidation entity).
 
 **`[index]`** — `allow`/`deny` globs (allow wins; patterns relative
-to repo root), `max_file_bytes` 1 MiB (skipped files don't pin the
+to repo root). Committed `allow` patterns are stripped at load
+unless the machine owner opts in locally — see trust note below, `max_file_bytes` 1 MiB (skipped files don't pin the
 baseline), `split_identifiers` (populates `search_terms` FTS column
 so "auth" hits `verifyAuthToken` — requires `cogz index` after
 enabling).
+
+**Machine-local layer** — `~/.config/cogz/config.toml` is a
+separate file no committed artifact can reach. `[trust]` holds
+`committed_index_allow` (whether committed `[index].allow`
+patterns survive load — default false, they are stripped) and
+`trusted_roots` (which repos the MCP server may open). See the
+machine-local trust entity for the threat model.
 
 **`[retention]`** — `observation_prune_after_days` 90,
 `tombstone_max_count` 1000.

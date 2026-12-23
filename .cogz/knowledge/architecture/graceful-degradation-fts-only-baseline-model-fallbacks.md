@@ -4,11 +4,11 @@ title: Graceful degradation — FTS-only baseline and model fallback paths
 type: knowledge
 status: active
 created_at: "2026-10-28T10:20:46Z"
-updated_at: "2026-10-28T10:20:46Z"
+updated_at: "2026-12-23T12:19:17.795182Z"
 references: ["ac43ee1b-2322-4ba1-afcf-cd2464a2d065"]
 category: architecture
 tags: ["degradation", "fts-only", "models", "resilience"]
-verified_against: ["ac43ee1b-2322-4ba1-afcf-cd2464a2d065=6d5439ce80de3225a8a7babcd69c146c18ba969718f834f08d46f415bab277d3"]
+verified_against: ["ac43ee1b-2322-4ba1-afcf-cd2464a2d065=9496ce1f565ee05d4c46f52476f2daff7eddfdaf997b5c7085b3ae79a6454548"]
 ---
 
 CogZ is designed to run with zero ONNX models — FTS-only is the

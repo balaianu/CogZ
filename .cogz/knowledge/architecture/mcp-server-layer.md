@@ -4,7 +4,7 @@ title: MCP Server Layer
 type: knowledge
 status: active
 created_at: "2026-08-29T02:30:00Z"
-updated_at: "2026-10-12T14:22:55.150926371+00:00"
+updated_at: "2026-12-23T12:07:21.926405Z"
 references: []
 category: architecture
 tags: ["mcp", "architecture", "rmcp", "async"]
@@ -21,17 +21,32 @@ to AI agents via the Model Context Protocol over stdio transport.
 - `src/mcp/mod.rs` — module declarations, re-exports `CogzServer`
 - `src/mcp/server.rs` — `CogzServer` struct, `ServerHandler` impl,
   `run_stdio()` entry point
-- `src/mcp/tools.rs` — `#[tool_router]` impl with 13 `#[tool]` methods
+- `src/mcp/tools.rs` + `tools_*.rs` per group — `#[tool_router]`
+  impl with 15 `#[tool]` methods
 - `src/mcp/params.rs` — parameter structs (`serde::Deserialize` +
   `schemars::JsonSchema`)
 - `src/mcp/helpers.rs` — file-first write logic, response builders,
   error helpers, embedding helper. Uses `sync_single_file` for O(1)
   file synchronization on writes (not full incremental scan).
-- `src/mcp/dedup.rs` — title match + embedding similarity dedup.
-  Filters to active entities only — rejected/superseded/pruned
-  entities don't trigger duplicate warnings.
+- `src/mcp/dedup.rs` — re-export facade; implementation lives in
+  `consolidate/dedup.rs`. Filters to active entities only —
+  rejected/superseded/pruned entities don't trigger duplicate
+  warnings.
+- `src/mcp/validate.rs` — write-tool input validation, including
+  non-finite float rejection (NaN/inf never reach storage).
+- `src/mcp/repo_open.rs` — config+storage open for one repo.
 - `src/mcp/update_knowledge.rs` — in-place knowledge updates with
   file move support on category change. Uses `sync_single_file`.
+
+## Trust choke point
+
+`resolve_repo` is the single funnel every tool call passes — cache
+hit or miss. It canonicalizes the requested path and enforces
+`trusted_roots` from the machine-local config: an agent told by
+injected content to open some other repo on the machine cannot.
+Because resolution is the choke point, containment cannot be
+bypassed by a parallel tool path — there isn't one. See the
+machine-local trust entity.
 
 ## Key patterns
 

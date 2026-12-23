@@ -4,11 +4,11 @@ title: Hook and event lifecycle — capture-event as single entry point
 type: knowledge
 status: active
 created_at: "2026-09-13T21:42:37.625349447+00:00"
-updated_at: "2026-10-13T00:11:35.484000033+00:00"
+updated_at: "2026-12-23T12:18:14.535816Z"
 references: ["59203bdf-b181-50bc-94c2-eb5e755667c7", "2f2833b0-4956-5683-8c29-b5b06ede478c"]
 category: architecture
 tags: ["architecture", "hooks", "events", "lifecycle"]
-verified_against: ["2f2833b0-4956-5683-8c29-b5b06ede478c=v2:6c59ff09650754c567732b3d2d21375079067c6e1079c3215f583e1f6f7456ac", "59203bdf-b181-50bc-94c2-eb5e755667c7=v2:666f7f686a4e1bfb6cb78be2ff7e42943e7919f62f3be22f0955f192a439eeab"]
+verified_against: ["2f2833b0-4956-5683-8c29-b5b06ede478c=v2:dd255e7e7a2f3ebf50f2bb303b96efaaab33695f3f44d5ac6bee786fa73c5e81", "59203bdf-b181-50bc-94c2-eb5e755667c7=v2:c21e82e7dffb8ef3f271966c113c34f6665e2cd6f5ff242b4bf0a88c4ef4df71"]
 ---
 
 # Hook and event lifecycle
@@ -23,11 +23,16 @@ verified_against: ["2f2833b0-4956-5683-8c29-b5b06ede478c=v2:6c59ff09650754c56773
 - `file_save` → incremental code reindex + stale-knowledge flagging, then
   two push surfaces: a scoped rules pack (entities on the saved path →
   governing rules) when no pack exists, and a **write-time drift notice** —
+  Scoped packs pass through the same injection scanner as main assembly —
+  a rule carrying injection shapes is dropped from scoped delivery too,
+  because scoped is not trusted.
   knowledge entities whose references to the saved file's code just drifted
   are named with `cogz verify <id>` instructions. The notice fires on every
   save of a drifted-on path until verified — agent and human edits alike,
   since the hook can't distinguish them.
 - `session_end` → consolidation (promotion + merge) runs, counts reported.
+- `stop` → accepted as a distinct type (7 types total) for harnesses
+  whose lifecycle separates stop from session end.
 
 **Silent-skip contract:** with `--hook-json`, missing `.cogz/` or missing DB prints `{}` and exits 0 — hooks must never break the agent loop. Without the flag, same conditions are hard errors (CLI users need the message).
 

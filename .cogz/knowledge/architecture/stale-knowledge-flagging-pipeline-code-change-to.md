@@ -4,11 +4,11 @@ title: Stale-knowledge flagging pipeline — code change to frontmatter status
 type: knowledge
 status: active
 created_at: "2026-09-13T21:42:35.374039918+00:00"
-updated_at: "2026-10-13T09:48:28.049939960+00:00"
+updated_at: "2026-12-23T12:18:15.260435Z"
 references: ["eeeb377b-1fab-5129-b252-f88d01e403c7", "602d4162-78ea-5397-8f2a-ccc9c8d7a485", "90ee1373-02db-5bd1-8fb4-90243806dbc7"]
 category: architecture
 tags: ["architecture", "stale-flagging", "lifecycle", "file-first"]
-verified_against: ["602d4162-78ea-5397-8f2a-ccc9c8d7a485=v2:d58fe8ef9c6e2d1bb17c86cc440b619a730de4835b0e653f9073e5225c0c4447", "90ee1373-02db-5bd1-8fb4-90243806dbc7=v2:702e40d558d87cf3ced592cc93471ab8254b9df908ecdbd41884562213d14654", "eeeb377b-1fab-5129-b252-f88d01e403c7=v2:26c174d8c3bd1a82058f400edc7e18819aafa2906a614d5ea9dc73092089b742"]
+verified_against: ["602d4162-78ea-5397-8f2a-ccc9c8d7a485=v2:d58fe8ef9c6e2d1bb17c86cc440b619a730de4835b0e653f9073e5225c0c4447", "90ee1373-02db-5bd1-8fb4-90243806dbc7=v2:d3c365f8303b075c96690442f179e5809918e9a948e924771b5cd6dce8872144", "eeeb377b-1fab-5129-b252-f88d01e403c7=v2:fafe33cb0da63e019dea01b2779fd83cfe7192e5ff17b9dfc45594cb06fb6886"]
 ---
 
 # Stale-knowledge flagging pipeline

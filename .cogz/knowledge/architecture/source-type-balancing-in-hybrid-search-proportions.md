@@ -4,11 +4,11 @@ title: "Source-type balancing in hybrid search — proportions, normalization, q
 type: knowledge
 status: active
 created_at: "2026-09-13T21:43:07.489014965+00:00"
-updated_at: "2026-10-12T22:54:17.002572459+00:00"
+updated_at: "2026-12-23T12:18:14.977771Z"
 references: ["94ab058f-a75a-508d-b763-1bc4ff58df41", "f13ff191-bfac-5eaa-bee1-bde497d80fe1"]
 category: architecture
 tags: ["architecture", "search", "rrf", "ranking"]
-verified_against: ["94ab058f-a75a-508d-b763-1bc4ff58df41=v2:c0d868c0bf18e194065149b755ef22e0897eb737fa0341447a8640879dedf2c5", "f13ff191-bfac-5eaa-bee1-bde497d80fe1=v2:fdf3c4927005b808ebf60962f5e49834ca9c40d4f167aeec63e2edadae7ed972"]
+verified_against: ["94ab058f-a75a-508d-b763-1bc4ff58df41=v2:25d022ac7da32d7c5664f056f0632a59e862fea2d2ab69639cde11f8d1ce67a0", "f13ff191-bfac-5eaa-bee1-bde497d80fe1=v2:fdf3c4927005b808ebf60962f5e49834ca9c40d4f167aeec63e2edadae7ed972"]
 ---
 
 # Source-type balancing in hybrid search

@@ -4,7 +4,7 @@ title: "Code indexing pipeline — scan, parse, sync, edges"
 type: knowledge
 status: active
 created_at: "2026-08-29T23:20:00Z"
-updated_at: "2026-09-21T13:53:58.034346150+00:00"
+updated_at: "2026-12-23T12:07:21.926405Z"
 references: []
 category: architecture
 tags: ["indexing", "tree-sitter", "code-entities", "phase-8"]
@@ -22,10 +22,15 @@ The code indexing pipeline runs as part of `cogz index` and
    if gitignored. Returns relative paths.
 
 2. **Parse** (`index/tree_sitter.rs` + `tree_sitter/python.rs`):
-   Tree-sitter parses each source file. Rust and Python are
-   supported. Always emits a `file` entity. Extracts functions,
-   classes (Rust: structs, enums, traits, impls; Python: classes),
-   and modules. Each entity has `file_path`, `line_start`, `line_end`,
+   Tree-sitter parses each source file. Rust, Python, JavaScript,
+   Go, and Bash are supported. Always emits a `file` entity.
+   Extracts functions, classes (Rust: structs, enums, traits,
+   impls; Python: classes), and modules. Recursion is load-bearing:
+   Python `decorated_definition` nodes must be unwrapped or every
+   decorated function vanishes, and Rust trait default methods
+   must be recursed into or trait-method edges never exist.
+   Receiver-method edges (`obj.method()`) are the majority of OO
+   call-graph edges — dropping them silently guts the graph. Each entity has `file_path`, `line_start`, `line_end`,
    `language`, `qualified_name`, `signature`, and `kind`.
 
 3. **Sync** (`index/sync/mod.rs`): Entities are synchronized to the
@@ -49,6 +54,15 @@ The code indexing pipeline runs as part of `cogz index` and
   They're rebuildable from source.
 - **The `ignore` crate requires repository context** for gitignore
   behavior. Tests create a minimal `.git` directory.
+- **Gitignore negation cannot un-ignore machine-critical paths.** A
+  committed `!**/.env` negation would otherwise re-include secret
+  material the base pattern excluded — the machine-layer veto
+  filters negations targeting sensitive shapes at scan time, in
+  all three index paths (full, incremental, single-file).
+- **Parse hashes raw bytes, not extracted text.** Provenance
+  hashing threads the file's actual bytes through the lossy
+  tree-sitter extraction — hashing the extracted view would bless
+  content the extraction never saw.
 - **Module splitting**: `tree_sitter.rs`, `code_graph/mod.rs`, and
   `sync/mod.rs` were split into submodules to stay under the 400-line
   file limit. Python extraction lives in `python.rs` submodules.

@@ -4,7 +4,7 @@ title: "Search pipeline — FTS, vector, RRF, graph expansion"
 type: knowledge
 status: active
 created_at: "2026-08-28T19:22:00Z"
-updated_at: "2026-10-28T10:20:46Z"
+updated_at: "2026-12-23T12:06:07.570368Z"
 references: ["a9d8f4cd-a22a-4e0c-a25a-418c92564dcd"]
 category: architecture
 tags: ["search", "fts5", "vector", "rrf", "graph-expansion"]
@@ -23,7 +23,11 @@ The search pipeline in `src/search/hybrid.rs` (canonical doc:
    two vec0 tables (`code_embeddings`, `knowledge_embeddings` —
    separate because the models' spaces are incomparable). KNN
    over-fetches `limit × 3`; post-KNN type/status filtering happens
-   in Rust because vec0 can't JOIN `entities`.
+   in Rust because vec0 can't JOIN `entities`. Vector channels are
+   gated on `space_provenance_matches` before they run at all: a
+   foreign-model vec table degrades the channel to FTS-only rather
+   than serving plausible-looking garbage distances (see the
+   embedding-provenance entity).
 
 3. **Graph-first retrieval** — top `graph_max_seeds` (20) hits per
    direct channel seed a bounded BFS over **curated edges only**
