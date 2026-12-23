@@ -117,12 +117,23 @@ fn tombstone_rows_survive_when_file_deletion_fails() {
     // Now tighten the directory and enforce with cap 0: every file
     // deletion fails, so every row must survive for retry.
     let dir_path = cogz_dir.join("observations/2026-08");
-    let mut perms = std::fs::metadata(&dir_path).unwrap().permissions();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(&dir_path).unwrap().permissions();
         perms.set_mode(0o555);
-        std::fs::set_permissions(&dir_path, perms.clone()).unwrap();
+        std::fs::set_permissions(&dir_path, perms).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        // The read-only attribute blocks deletion on Windows — the
+        // same deletion-failure injection the mode bits give unix.
+        for entry in std::fs::read_dir(&dir_path).unwrap() {
+            let path = entry.unwrap().path();
+            let mut perms = std::fs::metadata(&path).unwrap().permissions();
+            perms.set_readonly(true);
+            std::fs::set_permissions(&path, perms).unwrap();
+        }
     }
 
     config.retention.tombstone_max_count = 0;
@@ -132,8 +143,18 @@ fn tombstone_rows_survive_when_file_deletion_fails() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(&dir_path).unwrap().permissions();
         perms.set_mode(0o755);
         std::fs::set_permissions(&dir_path, perms).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        for entry in std::fs::read_dir(&dir_path).unwrap() {
+            let path = entry.unwrap().path();
+            let mut perms = std::fs::metadata(&path).unwrap().permissions();
+            perms.set_readonly(false);
+            std::fs::set_permissions(&path, perms).unwrap();
+        }
     }
 
     let report = report.unwrap();
