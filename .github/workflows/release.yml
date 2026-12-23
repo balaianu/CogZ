@@ -306,18 +306,7 @@ jobs:
       # pinned spec a directory-generated config would use. Registry
       # propagation lag is real — retry rather than fixed-sleep.
       - name: Verify the published rail
-        run: |
-          VER="${GITHUB_REF_NAME#v}"
-          for i in 1 2 3 4 5 6; do
-            if npx -y "@balaianu/cogz@${VER}" --version; then
-              echo "npm rail verified: @balaianu/cogz@${VER} runs"
-              exit 0
-            fi
-            echo "not yet visible (attempt $i) — waiting"
-            sleep 20
-          done
-          echo "::error::published package failed end-to-end verification"
-          exit 1
+        run: ./npm/verify-rail.sh "${GITHUB_REF_NAME#v}"
 
   registry-publish:
     needs: [build-and-release, docker-publish, npm-publish]
