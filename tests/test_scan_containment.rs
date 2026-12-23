@@ -16,6 +16,7 @@ fn write_entity(dir: &std::path::Path, name: &str, title: &str) {
     .unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn symlinked_entity_root_is_not_scanned() {
     let dir = tempfile::tempdir().unwrap();

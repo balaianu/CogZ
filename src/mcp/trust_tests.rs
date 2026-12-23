@@ -85,6 +85,7 @@ fn sibling_prefix_is_not_trusted() {
 /// A trusted root that names a symlink resolves before comparison —
 /// otherwise the gate compares lexical against canonical and either
 /// over- or under-trusts.
+#[cfg(unix)]
 #[test]
 fn symlinked_trusted_root_matches_canonical_repo() {
     let dir = tempfile::tempdir().unwrap();
