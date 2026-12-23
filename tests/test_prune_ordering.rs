@@ -152,6 +152,9 @@ fn tombstone_rows_survive_when_file_deletion_fails() {
         for entry in std::fs::read_dir(&dir_path).unwrap() {
             let path = entry.unwrap().path();
             let mut perms = std::fs::metadata(&path).unwrap().permissions();
+            // Clearing read-only is the correct restore on Windows —
+            // the lint's world-writable warning is unix semantics.
+            #[allow(clippy::permissions_set_readonly_false)]
             perms.set_readonly(false);
             std::fs::set_permissions(&path, perms).unwrap();
         }
