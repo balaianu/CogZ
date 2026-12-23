@@ -370,7 +370,7 @@ dependencies = [
 
 [[package]]
 name = "cogz"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "aho-corasick",
  "anyhow",

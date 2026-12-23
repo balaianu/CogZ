@@ -11,6 +11,10 @@ unreleased changes until the next version is cut.
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-23
+
+Packaging metadata: `mcpName` field in the npm launcher enables MCP registry publication. No code changes. See `release-notes/v0.7.1.md`.
+
 ## [0.7.0] - 2026-12-14
 
 Supply-chain security end-to-end (SHA-256 model pinning, attestation-

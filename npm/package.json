@@ -1,6 +1,7 @@
 {
   "name": "@balaianu/cogz",
   "version": "0.0.0",
+  "mcpName": "io.github.balaianu/cogz",
   "description": "Local-first engineering cognition for AI coding agents — persistent memory over your codebase. Binary launcher; installs the correct prebuilt binary for your platform.",
   "license": "MIT",
   "homepage": "https://github.com/balaianu/CogZ",
