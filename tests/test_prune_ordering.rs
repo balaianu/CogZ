@@ -124,17 +124,24 @@ fn tombstone_rows_survive_when_file_deletion_fails() {
         perms.set_mode(0o555);
         std::fs::set_permissions(&dir_path, perms).unwrap();
     }
+    // Windows deletion failure comes from sharing, not attributes:
+    // std::fs::remove_file clears read-only by design (rust#134679),
+    // but no attribute trickery can delete a file whose open handle
+    // grants no delete sharing. Guards live until end of test scope.
     #[cfg(windows)]
-    {
-        // The read-only attribute blocks deletion on Windows — the
-        // same deletion-failure injection the mode bits give unix.
-        for entry in std::fs::read_dir(&dir_path).unwrap() {
-            let path = entry.unwrap().path();
-            let mut perms = std::fs::metadata(&path).unwrap().permissions();
-            perms.set_readonly(true);
-            std::fs::set_permissions(&path, perms).unwrap();
-        }
-    }
+    let _deletion_guards: Vec<std::fs::File> = {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::read_dir(&dir_path)
+            .unwrap()
+            .map(|entry| {
+                std::fs::OpenOptions::new()
+                    .read(true)
+                    .share_mode(0x1 | 0x2) // FILE_SHARE_READ|WRITE, no DELETE
+                    .open(entry.unwrap().path())
+                    .unwrap()
+            })
+            .collect()
+    };
 
     config.retention.tombstone_max_count = 0;
     let report = run_prune(&storage, &config, &cogz_dir, true);
@@ -146,18 +153,6 @@ fn tombstone_rows_survive_when_file_deletion_fails() {
         let mut perms = std::fs::metadata(&dir_path).unwrap().permissions();
         perms.set_mode(0o755);
         std::fs::set_permissions(&dir_path, perms).unwrap();
-    }
-    #[cfg(windows)]
-    {
-        for entry in std::fs::read_dir(&dir_path).unwrap() {
-            let path = entry.unwrap().path();
-            let mut perms = std::fs::metadata(&path).unwrap().permissions();
-            // Clearing read-only is the correct restore on Windows —
-            // the lint's world-writable warning is unix semantics.
-            #[allow(clippy::permissions_set_readonly_false)]
-            perms.set_readonly(false);
-            std::fs::set_permissions(&path, perms).unwrap();
-        }
     }
 
     let report = report.unwrap();
