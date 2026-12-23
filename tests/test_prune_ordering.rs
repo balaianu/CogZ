@@ -40,8 +40,10 @@ fn make_old_and_rejected(storage: &Storage, cogz_dir: &std::path::Path, id: &str
     // exactly the incoherence prune must refuse to act on.
     let rel: String = {
         let conn = storage.conn();
-        conn.query_row("SELECT file_path FROM entities WHERE id = ?1", [id], |r| r.get(0))
-            .unwrap()
+        conn.query_row("SELECT file_path FROM entities WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })
+        .unwrap()
     };
     let path = if rel.starts_with(".cogz") {
         cogz_dir.parent().unwrap_or(cogz_dir).join(&rel)
