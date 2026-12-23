@@ -52,9 +52,17 @@ pub(crate) fn atomic_copy(src: &Path, dest: &Path) -> Result<(), std::io::Error>
         .unwrap_or(Path::new("."));
     let stem = dest.file_name().and_then(|n| n.to_str()).unwrap_or("file");
     let temp_path = parent.join(format!(".{stem}.{}.tmp", uuid::Uuid::new_v4()));
-    let result = std::fs::copy(src, &temp_path)
-        .and_then(|_| std::fs::File::open(&temp_path)?.sync_all())
-        .and_then(|()| replace_file(&temp_path, dest));
+    // The sync handle must be dropped before the replace: Windows
+    // cannot move a file while any handle to it is still open.
+    let copied = std::fs::copy(src, &temp_path).and_then(|_| {
+        // FlushFileBuffers requires GENERIC_WRITE on Windows; POSIX
+        // fsync accepts a read-only fd, so open for write explicitly.
+        let file = std::fs::OpenOptions::new().write(true).open(&temp_path)?;
+        let synced = file.sync_all();
+        drop(file);
+        synced
+    });
+    let result = copied.and_then(|()| replace_file(&temp_path, dest));
     if result.is_err() {
         let _ = std::fs::remove_file(&temp_path);
     }
@@ -73,7 +81,10 @@ fn replace_file(temp: &Path, dest: &Path) -> std::io::Result<()> {
 #[cfg(windows)]
 fn replace_file(temp: &Path, dest: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_REPLACE_EXISTING, MoveFileExW};
+    use windows_sys::Win32::Storage::FileSystem::{
+        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+    };
+    const FLAGS: u32 = MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH;
 
     let temp_w: Vec<u16> = temp.as_os_str().encode_wide().chain(Some(0)).collect();
     let dest_w: Vec<u16> = dest.as_os_str().encode_wide().chain(Some(0)).collect();
@@ -82,8 +93,7 @@ fn replace_file(temp: &Path, dest: &Path) -> std::io::Result<()> {
     // real permission failure, so bounded retry before erroring.
     let mut attempt = 0u32;
     loop {
-        let ok =
-            unsafe { MoveFileExW(temp_w.as_ptr(), dest_w.as_ptr(), MOVEFILE_REPLACE_EXISTING) };
+        let ok = unsafe { MoveFileExW(temp_w.as_ptr(), dest_w.as_ptr(), FLAGS) };
         if ok != 0 {
             return Ok(());
         }
