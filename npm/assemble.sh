@@ -11,10 +11,14 @@
 # package's optionalDependencies pins). Refuses to assemble unverified or
 # unversioned packages — a wrong checksum or missing asset is fatal.
 set -euo pipefail
-cd "$(dirname "$0")"
 
 VERSION="${1:?usage: assemble.sh <version> <assets-dir>}"
 ASSETS="${2:?usage: assemble.sh <version> <assets-dir>}"
+
+# Callers pass assets-dir relative to their own cwd — resolve it
+# before moving into the script's directory.
+ASSETS="$(cd "${ASSETS}" && pwd)"
+cd "$(dirname "$0")"
 
 sha256() {
     if command -v sha256sum >/dev/null 2>&1; then
