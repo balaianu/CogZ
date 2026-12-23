@@ -77,11 +77,22 @@ fn replace_file(temp: &Path, dest: &Path) -> std::io::Result<()> {
 
     let temp_w: Vec<u16> = temp.as_os_str().encode_wide().chain(Some(0)).collect();
     let dest_w: Vec<u16> = dest.as_os_str().encode_wide().chain(Some(0)).collect();
-    let ok = unsafe { MoveFileExW(temp_w.as_ptr(), dest_w.as_ptr(), MOVEFILE_REPLACE_EXISTING) };
-    if ok == 0 {
-        Err(std::io::Error::last_os_error())
-    } else {
-        Ok(())
+    // Scanners and the indexer transiently lock new files on
+    // Windows; ACCESS_DENIED here is often that lock rather than a
+    // real permission failure, so bounded retry before erroring.
+    let mut attempt = 0u32;
+    loop {
+        let ok =
+            unsafe { MoveFileExW(temp_w.as_ptr(), dest_w.as_ptr(), MOVEFILE_REPLACE_EXISTING) };
+        if ok != 0 {
+            return Ok(());
+        }
+        let err = std::io::Error::last_os_error();
+        attempt += 1;
+        if err.kind() != std::io::ErrorKind::PermissionDenied || attempt >= 10 {
+            return Err(err);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(u64::from(attempt) * 50));
     }
 }
 

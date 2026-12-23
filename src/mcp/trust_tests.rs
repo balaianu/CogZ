@@ -11,7 +11,7 @@ fn local_with_roots(roots: &[&str]) -> crate::config::LocalConfig {
         "[trust]\ntrusted_roots = [{}]\n",
         roots
             .iter()
-            .map(|r| format!("\"{r}\""))
+            .map(|r| format!("\"{}\"", r.replace('\\', "\\\\").replace('"', "\\\"")))
             .collect::<Vec<_>>()
             .join(", ")
     );
