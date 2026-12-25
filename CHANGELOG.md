@@ -11,7 +11,17 @@ unreleased changes until the next version is cut.
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-25
+
+Maintenance patch — rmcp SDK 3.12.1 to 3.16.0 (exact-pinned pair moved
+as a unit), refreshed SHA pins for CI actions, and a hardened release
+verify rail that tolerates npm first-publish propagation lag — full
+notes in `release-notes/v0.7.2.md`.
+
 ## [0.7.1] - 2026-12-23
+
+Packaging-metadata patch — adds the `mcpName` field the official MCP
+registry requires as ownership proof; no code changes.
 
 Packaging metadata: `mcpName` field in the npm launcher enables MCP registry publication. No code changes. See `release-notes/v0.7.1.md`.
 
