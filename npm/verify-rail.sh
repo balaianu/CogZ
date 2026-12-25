@@ -9,7 +9,10 @@
 # on a healthy publish. This script therefore polls in two phases:
 #
 #   1. metadata visibility — cheap `npm view` probes until the version
-#      is visible registry-wide (default: 20 attempts x 30s = 10 min)
+#      is visible registry-wide for the shim AND every platform package
+#      (default: 20 attempts x 30s = 10 min). v0.7.2 proved why: the
+#      shim propagated minutes before cogz-linux-x64 did, npx resolved
+#      without it, and verification failed on a healthy publish
 #   2. end-to-end proof — the real `npx` install-and-run, retried a few
 #      times in case the tarball CDN lags the metadata index
 #
@@ -26,20 +29,36 @@ META_INTERVAL="${VERIFY_META_INTERVAL:-30}"
 NPX_ATTEMPTS="${VERIFY_NPX_ATTEMPTS:-3}"
 NPX_INTERVAL="${VERIFY_NPX_INTERVAL:-20}"
 
+# The shim is useless without its platform package — npx resolves the
+# optional dependency tree at install time, and a platform package
+# whose metadata has not propagated yet is silently absent from it.
+# All five must be visible before the end-to-end proof means anything.
+PACKAGES=(
+    "$PKG"
+    "${PKG}-linux-x64"
+    "${PKG}-linux-arm64"
+    "${PKG}-darwin-arm64"
+    "${PKG}-win32-x64"
+)
+
 visible=0
 for i in $(seq 1 "$META_ATTEMPTS"); do
-    if npm view "${PKG}@${VERSION}" version >/dev/null 2>&1; then
+    missing=()
+    for p in "${PACKAGES[@]}"; do
+        npm view "${p}@${VERSION}" version >/dev/null 2>&1 || missing+=("$p")
+    done
+    if [ "${#missing[@]}" -eq 0 ]; then
         visible=1
         break
     fi
-    echo "metadata not yet visible (attempt $i/$META_ATTEMPTS) — waiting ${META_INTERVAL}s"
+    echo "metadata not yet visible (attempt $i/$META_ATTEMPTS): ${missing[*]} — waiting ${META_INTERVAL}s"
     sleep "$META_INTERVAL"
 done
 if [ "$visible" != 1 ]; then
-    echo "::error::${PKG}@${VERSION} metadata never propagated to the registry"
+    echo "::error::metadata never propagated to the registry for: ${missing[*]}"
     exit 1
 fi
-echo "metadata visible: ${PKG}@${VERSION}"
+echo "metadata visible: all 5 packages at ${VERSION}"
 
 for i in $(seq 1 "$NPX_ATTEMPTS"); do
     if npx -y "${PKG}@${VERSION}" --version; then
