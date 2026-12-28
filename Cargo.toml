@@ -39,7 +39,7 @@ schemars = "1"
 
 # File system / Git
 git2 = { version = "0.21", default-features = false }
-walkdir = "2"
+walkdir = "3"
 slug = "0.1"
 ignore = "0.4"
 tempfile = "3"
